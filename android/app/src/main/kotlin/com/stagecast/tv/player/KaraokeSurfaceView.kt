@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.view.Gravity
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -27,6 +28,9 @@ class KaraokeSurfaceView(
 
     private val rootContainer: FrameLayout = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -35,6 +39,9 @@ class KaraokeSurfaceView(
 
     private val aspectRatioLayout: AspectRatioFrameLayout = AspectRatioFrameLayout(context).apply {
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        isFocusable = false
+        isFocusableInTouchMode = false
+        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -43,6 +50,8 @@ class KaraokeSurfaceView(
     }
 
     val surfaceView: SurfaceView = SurfaceView(context).apply {
+        isFocusable = false
+        isFocusableInTouchMode = false
         layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,

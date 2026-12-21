@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'core/constants.dart';
-import 'features/stage/player_spike_screen.dart';
+import 'features/stage/stage_screen.dart';
+import 'server/local_remote_server.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -28,13 +31,39 @@ Future<void> main() async {
   runApp(const ProviderScope(child: StageCastApp()));
 }
 
-class StageCastApp extends StatelessWidget {
+class StageCastApp extends ConsumerStatefulWidget {
   const StageCastApp({super.key});
+
+  @override
+  ConsumerState<StageCastApp> createState() => _StageCastAppState();
+}
+
+class _StageCastAppState extends ConsumerState<StageCastApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(ref.read(localRemoteServerProvider).start());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(localRemoteServerProvider).refreshLanIp());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'StageCast TV',
+      title: 'StageCast',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: kStageBackground,
@@ -44,7 +73,7 @@ class StageCastApp extends StatelessWidget {
           surface: kHudSurfaceElevated,
         ),
       ),
-      home: const PlayerSpikeScreen(),
+      home: const StageScreen(),
     );
   }
 }

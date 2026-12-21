@@ -143,11 +143,12 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
           value = KaraokePlaybackState.fromMap(event);
         }
       },
-      onError: (Object error) {
+      onError: (Object error, StackTrace stackTrace) {
         if (_disposed) return;
+        debugPrint('Player EventChannel error: $error\n$stackTrace');
         value = value.copyWith(
           status: KaraokePlaybackStatus.error,
-          errorMessage: error.toString(),
+          errorMessage: 'Playback connection lost. Please try again.',
         );
       },
     );

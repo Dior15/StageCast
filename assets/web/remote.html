@@ -1,0 +1,1496 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0D1117">
+  <title>StageCast Remote</title>
+  <style>
+    :root {
+      --bg: #0D1117;
+      --surface: #161B22;
+      --surface-alt: #1D2430;
+      --border: #30363D;
+      --cyan: #00E5FF;
+      --cyan-bg: #102A36;
+      --cyan-border: #00A7BD;
+      --green: #3FB950;
+      --amber: #D29922;
+      --red: #F85149;
+      --text: #F0F6FC;
+      --muted: #8B949E;
+      --radius: 14px;
+      --tap: 44px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.4;
+      min-height: 100%;
+    }
+
+    body {
+      padding: env(safe-area-inset-top, 0px) 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
+    }
+
+    .app {
+      max-width: 600px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 10px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--cyan-bg);
+      border: 1.5px solid var(--cyan);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--cyan);
+      font-weight: 800;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      margin: 0;
+      line-height: 1.15;
+    }
+
+    .brand-sub {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 1px 0 0;
+    }
+
+    .conn-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .conn-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .conn-pill.connected {
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .conn-pill.connected .conn-dot {
+      background: var(--green);
+    }
+
+    .conn-pill.reconnecting {
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+
+    .conn-pill.reconnecting .conn-dot {
+      background: var(--amber);
+    }
+
+    .conn-pill.offline {
+      border-color: var(--red);
+      color: var(--red);
+    }
+
+    .conn-pill.offline .conn-dot {
+      background: var(--red);
+    }
+
+    /* Labels & inputs */
+    .section-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.85px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    .singer-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .singer-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    input[type="text"],
+    input[type="search"] {
+      width: 100%;
+      min-height: var(--tap);
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      padding: 0 12px;
+      font-size: 15px;
+      outline: none;
+    }
+
+    input[type="text"]:focus,
+    input[type="search"]:focus {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.22);
+    }
+
+    /* Buttons */
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      color: var(--text);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      min-height: var(--tap);
+      padding: 8px 12px;
+      font-size: 14px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-primary {
+      background: var(--cyan-bg);
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    .btn-active {
+      background: #163240;
+      border-color: var(--cyan);
+      color: var(--cyan);
+    }
+
+    .btn-danger {
+      color: var(--red);
+      border-color: rgba(248, 81, 73, 0.45);
+      background: rgba(248, 81, 73, 0.08);
+    }
+
+    .btn-queued {
+      color: var(--green);
+      border-color: var(--green);
+      background: rgba(63, 185, 80, 0.14);
+    }
+
+    /* Now Playing */
+    .now-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .now-title {
+      font-size: 17px;
+      font-weight: 800;
+      line-height: 1.25;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .now-meta {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .status-badge {
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-badge.PLAYING {
+      color: var(--green);
+      border-color: var(--green);
+    }
+
+    .status-badge.BUFFERING {
+      color: var(--amber);
+      border-color: var(--amber);
+    }
+
+    .status-badge.ERROR {
+      color: var(--red);
+      border-color: var(--red);
+    }
+
+    .progress-wrap {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .progress-track {
+      flex: 1;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--cyan);
+      transition: width 0.25s linear;
+    }
+
+    .time-text {
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      min-width: 40px;
+      text-align: center;
+    }
+
+    .transport-grid {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .transport-grid button {
+      padding: 8px 4px;
+      font-size: 12px;
+      flex-direction: column;
+      gap: 2px;
+      min-height: 52px;
+    }
+
+    .transport-symbol {
+      font-size: 15px;
+      line-height: 1;
+    }
+
+    /* DSP Controls */
+    .dsp-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    .dsp-block {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+
+    .dsp-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .dsp-name {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.7px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .dsp-value {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--cyan);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 36px;
+      background: transparent;
+      margin: 2px 0 8px;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #21262D;
+      border: 1px solid var(--border);
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 26px;
+      height: 26px;
+      margin-top: -10px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid var(--bg);
+    }
+
+    input[type="range"]::-moz-range-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #21262D;
+      border: 1px solid var(--border);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid var(--bg);
+    }
+
+    .stepper-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .extras-row {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .sfx-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .sfx-grid button {
+      font-size: 12px;
+      padding: 8px 4px;
+    }
+
+    /* Search */
+    .search-form {
+      display: flex;
+      gap: 8px;
+    }
+
+    .search-options {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .karaoke-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: var(--tap);
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--cyan-border);
+      background: var(--cyan-bg);
+      color: var(--cyan);
+      font-size: 13px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .karaoke-toggle input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--cyan);
+      margin: 0;
+    }
+
+    .search-status {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .results-list,
+    .queue-list {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .result-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+
+    .thumb-wrap {
+      width: 84px;
+      height: 48px;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #21262D;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .item-body {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .item-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.25;
+      overflow: hidden;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+    }
+
+    .item-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .add-btn {
+      flex-shrink: 0;
+      min-width: 82px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+
+    /* Queue */
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      transition: transform 0.1s ease, border-color 0.1s ease, background 0.1s ease;
+    }
+
+    .queue-item.dragging {
+      border-color: var(--cyan);
+      background: var(--cyan-bg);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      z-index: 20;
+      position: relative;
+    }
+
+    .queue-item.drop-target {
+      border-color: var(--cyan);
+      border-style: dashed;
+    }
+
+    .drag-handle {
+      width: 36px;
+      min-height: var(--tap);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 18px;
+      font-weight: 700;
+      touch-action: none;
+      user-select: none;
+      cursor: grab;
+      flex-shrink: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .queue-index {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--cyan);
+      min-width: 24px;
+      text-align: center;
+      flex-shrink: 0;
+    }
+
+    .queue-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 36px;
+      min-width: 36px;
+      min-height: var(--tap);
+      padding: 0;
+      font-size: 14px;
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 18px 12px;
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      background: var(--bg);
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+      transform: translateX(-50%);
+      background: #102A36;
+      border: 1.5px solid var(--cyan);
+      color: var(--cyan);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 800;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+      z-index: 100;
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+    }
+
+    @media (max-width: 380px) {
+      .transport-grid button {
+        font-size: 11px;
+      }
+      .sfx-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .add-btn {
+        min-width: 72px;
+        font-size: 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <!-- Header & Singer Name -->
+    <section class="card">
+      <div class="header">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">SC</div>
+          <div>
+            <h1 class="brand-title">StageCast Remote</h1>
+            <p class="brand-sub">Guest Karaoke Controller</p>
+          </div>
+        </div>
+        <div id="conn-pill" class="conn-pill reconnecting" role="status" aria-live="polite">
+          <span class="conn-dot"></span>
+          <span id="conn-label">Connecting</span>
+        </div>
+      </div>
+
+      <div class="singer-row">
+        <label class="singer-label" for="singer-input">Singer</label>
+        <input id="singer-input" type="text" list="singers-list" maxlength="40" placeholder="Your name (e.g. Alex)" autocomplete="off">
+        <datalist id="singers-list"></datalist>
+      </div>
+    </section>
+
+    <!-- Now Playing & Transport -->
+    <section class="card">
+      <div class="section-label">
+        <span>Now Playing</span>
+        <span id="host-lock-label"></span>
+      </div>
+
+      <div class="now-header">
+        <div style="min-width:0;flex:1;">
+          <h2 id="now-title" class="now-title">Stage is idle</h2>
+          <div id="now-meta" class="now-meta">Search below to queue the first song</div>
+        </div>
+        <span id="status-badge" class="status-badge IDLE">IDLE</span>
+      </div>
+
+      <div class="progress-wrap">
+        <span id="time-pos" class="time-text">00:00</span>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill"></div>
+        </div>
+        <span id="time-dur" class="time-text">00:00</span>
+      </div>
+
+      <div class="transport-grid">
+        <button type="button" id="btn-restart" aria-label="Restart song">
+          <span class="transport-symbol" aria-hidden="true">&#8634;</span>
+          <span>Restart</span>
+        </button>
+        <button type="button" id="btn-back10" aria-label="Seek back 10 seconds">
+          <span class="transport-symbol" aria-hidden="true">-10s</span>
+          <span>Back</span>
+        </button>
+        <button type="button" id="btn-playpause" class="btn-primary" aria-label="Play or pause">
+          <span id="playpause-symbol" class="transport-symbol" aria-hidden="true">&#9654;</span>
+          <span id="playpause-label">Play</span>
+        </button>
+        <button type="button" id="btn-fwd10" aria-label="Seek forward 10 seconds">
+          <span class="transport-symbol" aria-hidden="true">+10s</span>
+          <span>Fwd</span>
+        </button>
+        <button type="button" id="btn-next" aria-label="Skip to next song">
+          <span class="transport-symbol" aria-hidden="true">&#9197;</span>
+          <span>Next</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Pitch, Tempo, Vocal Cut & SFX -->
+    <section class="card">
+      <div class="section-label"><span>Key, Tempo &amp; Stage FX</span></div>
+
+      <div class="dsp-grid">
+        <div class="dsp-block">
+          <div class="dsp-head">
+            <span class="dsp-name">Key (Pitch)</span>
+            <span id="pitch-value" class="dsp-value">0 st</span>
+          </div>
+          <input id="pitch-slider" type="range" min="-6" max="6" step="1" value="0" aria-label="Pitch in semitones">
+          <div class="stepper-row">
+            <button type="button" id="pitch-down">-1 st</button>
+            <button type="button" id="pitch-reset">0 st</button>
+            <button type="button" id="pitch-up">+1 st</button>
+          </div>
+        </div>
+
+        <div class="dsp-block">
+          <div class="dsp-head">
+            <span class="dsp-name">Tempo (Speed)</span>
+            <span id="tempo-value" class="dsp-value">1.00x</span>
+          </div>
+          <input id="tempo-slider" type="range" min="0.75" max="1.25" step="0.05" value="1" aria-label="Playback tempo">
+          <div class="stepper-row">
+            <button type="button" id="tempo-down">-0.05x</button>
+            <button type="button" id="tempo-reset">1.00x</button>
+            <button type="button" id="tempo-up">+0.05x</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="extras-row">
+        <button type="button" id="btn-vocal-cut" aria-pressed="false">Vocal Cut: OFF</button>
+        <div class="sfx-grid">
+          <button type="button" data-sfx="applause">Applause</button>
+          <button type="button" data-sfx="airhorn">Airhorn</button>
+          <button type="button" data-sfx="cheer">Cheer</button>
+          <button type="button" data-sfx="drumroll">Drumroll</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- YouTube Search -->
+    <section class="card">
+      <div class="section-label"><span>Search Songs</span></div>
+
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="search" placeholder="Artist or song title..." autocomplete="off">
+        <button type="submit" id="search-btn" class="btn-primary">Search</button>
+      </form>
+
+      <div class="search-options">
+        <label class="karaoke-toggle" for="karaoke-toggle">
+          <input id="karaoke-toggle" type="checkbox" checked>
+          <span>Karaoke mode</span>
+        </label>
+        <span id="search-status" class="search-status">Ready</span>
+      </div>
+
+      <div id="search-results" class="results-list"></div>
+    </section>
+
+    <!-- Up Next Queue -->
+    <section class="card">
+      <div class="section-label">
+        <span id="queue-heading">Up Next Queue (0)</span>
+        <span style="font-weight:600;text-transform:none;letter-spacing:0;">Drag &#8801; or use arrows</span>
+      </div>
+      <div id="queue-list" class="queue-list">
+        <div class="empty-state">Queue is empty. Add a song above!</div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var SINGER_KEY = 'stagecast_singer_name';
+      var ws = null;
+      var reconnectTimer = null;
+      var reconnectDelayMs = 1000;
+      var maxReconnectDelayMs = 8000;
+      var toastTimer = null;
+
+      var state = {
+        status: 'IDLE',
+        positionSec: 0,
+        durationSec: 0,
+        currentTrack: null,
+        queue: [],
+        hostLocked: false
+      };
+
+      var els = {
+        connPill: document.getElementById('conn-pill'),
+        connLabel: document.getElementById('conn-label'),
+        singerInput: document.getElementById('singer-input'),
+        singersList: document.getElementById('singers-list'),
+        hostLockLabel: document.getElementById('host-lock-label'),
+        nowTitle: document.getElementById('now-title'),
+        nowMeta: document.getElementById('now-meta'),
+        statusBadge: document.getElementById('status-badge'),
+        timePos: document.getElementById('time-pos'),
+        timeDur: document.getElementById('time-dur'),
+        progressFill: document.getElementById('progress-fill'),
+        btnRestart: document.getElementById('btn-restart'),
+        btnBack10: document.getElementById('btn-back10'),
+        btnPlayPause: document.getElementById('btn-playpause'),
+        playPauseSymbol: document.getElementById('playpause-symbol'),
+        playPauseLabel: document.getElementById('playpause-label'),
+        btnFwd10: document.getElementById('btn-fwd10'),
+        btnNext: document.getElementById('btn-next'),
+        pitchValue: document.getElementById('pitch-value'),
+        pitchSlider: document.getElementById('pitch-slider'),
+        pitchDown: document.getElementById('pitch-down'),
+        pitchReset: document.getElementById('pitch-reset'),
+        pitchUp: document.getElementById('pitch-up'),
+        tempoValue: document.getElementById('tempo-value'),
+        tempoSlider: document.getElementById('tempo-slider'),
+        tempoDown: document.getElementById('tempo-down'),
+        tempoReset: document.getElementById('tempo-reset'),
+        tempoUp: document.getElementById('tempo-up'),
+        btnVocalCut: document.getElementById('btn-vocal-cut'),
+        searchForm: document.getElementById('search-form'),
+        searchInput: document.getElementById('search-input'),
+        searchBtn: document.getElementById('search-btn'),
+        karaokeToggle: document.getElementById('karaoke-toggle'),
+        searchStatus: document.getElementById('search-status'),
+        searchResults: document.getElementById('search-results'),
+        queueHeading: document.getElementById('queue-heading'),
+        queueList: document.getElementById('queue-list'),
+        toast: document.getElementById('toast')
+      };
+
+      function showToast(msg) {
+        if (!msg) return;
+        els.toast.textContent = msg;
+        els.toast.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          els.toast.classList.remove('show');
+        }, 1700);
+      }
+
+      function formatDuration(sec) {
+        var total = Math.max(0, Math.floor(Number(sec) || 0));
+        var h = Math.floor(total / 3600);
+        var m = Math.floor((total % 3600) / 60);
+        var s = total % 60;
+        var mm = String(m).padStart(2, '0');
+        var ss = String(s).padStart(2, '0');
+        return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+      }
+
+      function formatSemitones(val) {
+        var n = Math.round(Number(val) || 0);
+        return (n > 0 ? '+' + n : String(n)) + ' st';
+      }
+
+      function clamp(val, min, max) {
+        return Math.min(max, Math.max(min, val));
+      }
+
+      function getSingerName() {
+        var name = (els.singerInput.value || '').trim();
+        return name || 'Guest';
+      }
+
+      function isSafeHttpUrl(raw) {
+        if (!raw || typeof raw !== 'string') return false;
+        try {
+          var u = new URL(raw);
+          return u.protocol === 'http:' || u.protocol === 'https:';
+        } catch (e) {
+          return false;
+        }
+      }
+
+      // Restore persisted singer name
+      try {
+        var saved = localStorage.getItem(SINGER_KEY);
+        if (saved) els.singerInput.value = saved;
+      } catch (e) { /* ignore storage errors */ }
+
+      els.singerInput.addEventListener('input', function () {
+        try {
+          localStorage.setItem(SINGER_KEY, els.singerInput.value.trim());
+        } catch (e) { /* ignore storage errors */ }
+      });
+
+      // Hydrate singer autocomplete list
+      function loadSingers() {
+        fetch('/api/singers')
+          .then(function (res) { return res.ok ? res.json() : []; })
+          .then(function (list) {
+            if (!Array.isArray(list)) return;
+            els.singersList.textContent = '';
+            list.forEach(function (entry) {
+              var name = typeof entry === 'string'
+                ? entry
+                : (entry && typeof entry.name === 'string' ? entry.name : '');
+              if (!name) return;
+              var opt = document.createElement('option');
+              opt.value = name;
+              els.singersList.appendChild(opt);
+            });
+          })
+          .catch(function () { /* stub optional */ });
+      }
+
+      // WebSocket connection & auto-reconnect
+      function setConnectionState(kind, label) {
+        els.connPill.className = 'conn-pill ' + kind;
+        els.connLabel.textContent = label;
+      }
+
+      function sendCommand(type, payload) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          showToast('Reconnecting to TV...');
+          return false;
+        }
+        try {
+          ws.send(JSON.stringify({ type: type, payload: payload || {} }));
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function scheduleReconnect() {
+        if (reconnectTimer) return;
+        setConnectionState('reconnecting', 'Reconnecting...');
+        var delay = reconnectDelayMs;
+        reconnectDelayMs = Math.min(maxReconnectDelayMs, reconnectDelayMs * 2);
+        reconnectTimer = setTimeout(function () {
+          reconnectTimer = null;
+          connectWebSocket();
+        }, delay);
+      }
+
+      function connectWebSocket() {
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          return;
+        }
+        var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        var url = proto + '//' + location.host + '/ws';
+        try {
+          ws = new WebSocket(url);
+        } catch (e) {
+          scheduleReconnect();
+          return;
+        }
+
+        ws.onopen = function () {
+          reconnectDelayMs = 1000;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          setConnectionState('connected', 'Connected');
+        };
+
+        ws.onmessage = function (event) {
+          if (typeof event.data !== 'string') return;
+          var msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch (e) {
+            return;
+          }
+          if (msg && msg.type === 'STATE_SYNC' && msg.payload) {
+            applyStateSync(msg.payload);
+          }
+        };
+
+        ws.onerror = function () {
+          setConnectionState('offline', 'Offline');
+        };
+
+        ws.onclose = function () {
+          ws = null;
+          scheduleReconnect();
+        };
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) {
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          reconnectDelayMs = 1000;
+          connectWebSocket();
+        }
+      });
+
+      window.addEventListener('online', function () {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          reconnectDelayMs = 1000;
+          connectWebSocket();
+        }
+      });
+
+      // State rendering
+      function applyStateSync(payload) {
+        state.status = typeof payload.status === 'string' ? payload.status : 'IDLE';
+        state.positionSec = Math.max(0, Math.floor(Number(payload.positionSec) || 0));
+        state.durationSec = Math.max(0, Math.floor(Number(payload.durationSec) || 0));
+        state.currentTrack = payload.currentTrack || null;
+        state.queue = Array.isArray(payload.queue) ? payload.queue : [];
+        state.hostLocked = Boolean(payload.hostLocked);
+        renderState();
+      }
+
+      function renderProgress() {
+        var pos = state.positionSec;
+        var dur = state.durationSec;
+        els.timePos.textContent = formatDuration(pos);
+        els.timeDur.textContent = formatDuration(dur);
+        var pct = dur > 0 ? clamp((pos / dur) * 100, 0, 100) : 0;
+        els.progressFill.style.width = pct.toFixed(1) + '%';
+      }
+
+      function renderState() {
+        var track = state.currentTrack;
+        var status = state.status;
+
+        els.statusBadge.textContent = status;
+        els.statusBadge.className = 'status-badge ' + status;
+        els.hostLockLabel.textContent = state.hostLocked ? 'Host Lock ON' : '';
+
+        if (track) {
+          els.nowTitle.textContent = track.title || 'Untitled';
+          els.nowMeta.textContent = 'Singer: ' + (track.singerName || 'Guest');
+        } else {
+          els.nowTitle.textContent = 'Stage is idle';
+          els.nowMeta.textContent = 'Search below to queue the first song';
+        }
+
+        var isPlaying = status === 'PLAYING';
+        els.playPauseSymbol.textContent = isPlaying ? '\u23F8' : '\u25B6';
+        els.playPauseLabel.textContent = isPlaying ? 'Pause' : 'Play';
+
+        renderProgress();
+
+        var semitones = track ? clamp(Math.round(Number(track.semitoneOffset) || 0), -6, 6) : 0;
+        var tempo = track ? clamp(Math.round((Number(track.tempoMultiplier) || 1) * 100) / 100, 0.75, 1.25) : 1.0;
+        var vocalCut = Boolean(track && track.vocalCut);
+
+        els.pitchValue.textContent = formatSemitones(semitones);
+        els.pitchSlider.value = String(semitones);
+        els.tempoValue.textContent = tempo.toFixed(2) + 'x';
+        els.tempoSlider.value = tempo.toFixed(2);
+
+        els.btnVocalCut.textContent = 'Vocal Cut: ' + (vocalCut ? 'ON' : 'OFF');
+        els.btnVocalCut.setAttribute('aria-pressed', vocalCut ? 'true' : 'false');
+        els.btnVocalCut.classList.toggle('btn-active', vocalCut);
+
+        renderQueue();
+      }
+
+      // Smooth 1-second progress interpolation while PLAYING
+      setInterval(function () {
+        if (state.status === 'PLAYING' && state.durationSec > 0 && state.positionSec < state.durationSec) {
+          state.positionSec += 1;
+          renderProgress();
+        }
+      }, 1000);
+
+      // Transport handlers
+      els.btnRestart.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'RESTART' });
+      });
+      els.btnBack10.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'SEEK_REL', deltaSec: -10 });
+      });
+      els.btnPlayPause.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'PLAY_PAUSE' });
+      });
+      els.btnFwd10.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'SEEK_REL', deltaSec: 10 });
+      });
+      els.btnNext.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'NEXT' });
+      });
+
+      // Pitch handlers
+      function sendPitch(val) {
+        var clamped = clamp(Math.round(val), -6, 6);
+        els.pitchValue.textContent = formatSemitones(clamped);
+        els.pitchSlider.value = String(clamped);
+        sendCommand('SET_PITCH', { semitoneOffset: clamped });
+      }
+
+      els.pitchSlider.addEventListener('input', function () {
+        els.pitchValue.textContent = formatSemitones(Number(els.pitchSlider.value));
+      });
+      els.pitchSlider.addEventListener('change', function () {
+        sendPitch(Number(els.pitchSlider.value));
+      });
+      els.pitchDown.addEventListener('click', function () {
+        sendPitch(Number(els.pitchSlider.value) - 1);
+      });
+      els.pitchReset.addEventListener('click', function () {
+        sendPitch(0);
+      });
+      els.pitchUp.addEventListener('click', function () {
+        sendPitch(Number(els.pitchSlider.value) + 1);
+      });
+
+      // Tempo handlers
+      function sendTempo(val) {
+        var clamped = clamp(Math.round(val * 100) / 100, 0.75, 1.25);
+        els.tempoValue.textContent = clamped.toFixed(2) + 'x';
+        els.tempoSlider.value = clamped.toFixed(2);
+        sendCommand('SET_TEMPO', { tempoMultiplier: clamped });
+      }
+
+      els.tempoSlider.addEventListener('input', function () {
+        els.tempoValue.textContent = Number(els.tempoSlider.value).toFixed(2) + 'x';
+      });
+      els.tempoSlider.addEventListener('change', function () {
+        sendTempo(Number(els.tempoSlider.value));
+      });
+      els.tempoDown.addEventListener('click', function () {
+        sendTempo(Number(els.tempoSlider.value) - 0.05);
+      });
+      els.tempoReset.addEventListener('click', function () {
+        sendTempo(1.0);
+      });
+      els.tempoUp.addEventListener('click', function () {
+        sendTempo(Number(els.tempoSlider.value) + 0.05);
+      });
+
+      // Vocal Cut stub toggle
+      els.btnVocalCut.addEventListener('click', function () {
+        var current = els.btnVocalCut.getAttribute('aria-pressed') === 'true';
+        var next = !current;
+        sendCommand('TOGGLE_VOCAL_CUT', { enabled: next });
+        showToast('Vocal Cut: ' + (next ? 'ON' : 'OFF'));
+      });
+
+      // SFX buttons
+      var sfxButtons = document.querySelectorAll('[data-sfx]');
+      sfxButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var sfxId = btn.getAttribute('data-sfx');
+          if (sfxId && sendCommand('PLAY_SFX', { sfxId: sfxId })) {
+            showToast('SFX: ' + sfxId);
+          }
+        });
+      });
+
+      // Search
+      var searchRequestId = 0;
+
+      els.searchForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var query = (els.searchInput.value || '').trim();
+        if (!query) {
+          els.searchStatus.textContent = 'Enter a song or artist';
+          return;
+        }
+        var karaoke = els.karaokeToggle.checked ? 'true' : 'false';
+        var reqId = ++searchRequestId;
+        els.searchBtn.disabled = true;
+        els.searchStatus.textContent = 'Searching...';
+
+        fetch('/api/search?q=' + encodeURIComponent(query) + '&karaoke=' + karaoke)
+          .then(function (res) {
+            return res.json().then(function (body) {
+              return { ok: res.ok, body: body };
+            });
+          })
+          .then(function (result) {
+            if (reqId !== searchRequestId) return;
+            if (!result.ok) {
+              var msg = (result.body && result.body.error) ? result.body.error : 'Search failed';
+              els.searchStatus.textContent = msg;
+              renderSearchResults([]);
+              return;
+            }
+            var items = Array.isArray(result.body) ? result.body : [];
+            els.searchStatus.textContent = items.length + ' result' + (items.length === 1 ? '' : 's');
+            renderSearchResults(items);
+          })
+          .catch(function () {
+            if (reqId !== searchRequestId) return;
+            els.searchStatus.textContent = 'Could not reach TV server';
+          })
+          .finally(function () {
+            if (reqId === searchRequestId) {
+              els.searchBtn.disabled = false;
+            }
+          });
+      });
+
+      function renderSearchResults(items) {
+        els.searchResults.textContent = '';
+        if (!items.length) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = 'No tracks found.';
+          els.searchResults.appendChild(empty);
+          return;
+        }
+
+        items.forEach(function (track) {
+          var row = document.createElement('div');
+          row.className = 'result-item';
+
+          var thumbWrap = document.createElement('div');
+          thumbWrap.className = 'thumb-wrap';
+          if (isSafeHttpUrl(track.thumbnailUrl)) {
+            var img = document.createElement('img');
+            img.src = track.thumbnailUrl;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.addEventListener('error', function () {
+              thumbWrap.textContent = '\u266A';
+            });
+            thumbWrap.appendChild(img);
+          } else {
+            thumbWrap.textContent = '\u266A';
+          }
+
+          var body = document.createElement('div');
+          body.className = 'item-body';
+
+          var title = document.createElement('div');
+          title.className = 'item-title';
+          title.textContent = track.title || 'Untitled';
+
+          var meta = document.createElement('div');
+          meta.className = 'item-meta';
+          var channel = track.channel || '';
+          var dur = formatDuration(track.durationSec);
+          meta.textContent = channel ? (channel + ' \u2022 ' + dur) : dur;
+
+          body.appendChild(title);
+          body.appendChild(meta);
+
+          var addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'btn-primary add-btn';
+          addBtn.textContent = '+ Queue';
+          addBtn.addEventListener('click', function () {
+            var sent = sendCommand('QUEUE_ADD', {
+              videoId: track.videoId || '',
+              title: track.title || '',
+              channelName: track.channel || '',
+              durationSec: Number(track.durationSec) || 0,
+              thumbnailUrl: track.thumbnailUrl || '',
+              singerName: getSingerName()
+            });
+            if (sent) {
+              addBtn.textContent = 'Queued!';
+              addBtn.classList.remove('btn-primary');
+              addBtn.classList.add('btn-queued');
+              showToast('Queued for ' + getSingerName());
+              setTimeout(function () {
+                addBtn.textContent = '+ Queue';
+                addBtn.classList.remove('btn-queued');
+                addBtn.classList.add('btn-primary');
+              }, 1400);
+            }
+          });
+
+          row.appendChild(thumbWrap);
+          row.appendChild(body);
+          row.appendChild(addBtn);
+          els.searchResults.appendChild(row);
+        });
+      }
+
+      // Queue rendering with pointer drag-to-reorder & arrow buttons
+      var dragState = null;
+
+      function attachDragHandle(handle, row, fromIndex) {
+        handle.addEventListener('pointerdown', function (e) {
+          if (state.queue.length < 2) return;
+          e.preventDefault();
+          handle.setPointerCapture(e.pointerId);
+          dragState = {
+            pointerId: e.pointerId,
+            fromIndex: fromIndex,
+            targetIndex: fromIndex,
+            startY: e.clientY,
+            row: row
+          };
+          row.classList.add('dragging');
+        });
+
+        handle.addEventListener('pointermove', function (e) {
+          if (!dragState || e.pointerId !== dragState.pointerId) return;
+          var dy = e.clientY - dragState.startY;
+          dragState.row.style.transform = 'translateY(' + dy + 'px)';
+
+          var rows = Array.prototype.slice.call(els.queueList.querySelectorAll('.queue-item'));
+          var newTarget = dragState.fromIndex;
+          rows.forEach(function (candidate, idx) {
+            candidate.classList.remove('drop-target');
+            if (idx === dragState.fromIndex) return;
+            var rect = candidate.getBoundingClientRect();
+            if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+              newTarget = idx;
+            }
+          });
+          if (newTarget !== dragState.fromIndex && rows[newTarget]) {
+            rows[newTarget].classList.add('drop-target');
+          }
+          dragState.targetIndex = newTarget;
+        });
+
+        function finishDrag(e) {
+          if (!dragState || e.pointerId !== dragState.pointerId) return;
+          var info = dragState;
+          dragState = null;
+          info.row.style.transform = '';
+          info.row.classList.remove('dragging');
+          var rows = els.queueList.querySelectorAll('.queue-item');
+          rows.forEach(function (r) { r.classList.remove('drop-target'); });
+          if (info.targetIndex !== info.fromIndex) {
+            sendCommand('QUEUE_REORDER', {
+              fromIndex: info.fromIndex,
+              toIndex: info.targetIndex
+            });
+          }
+        }
+
+        handle.addEventListener('pointerup', finishDrag);
+        handle.addEventListener('pointercancel', finishDrag);
+      }
+
+      function renderQueue() {
+        var queue = state.queue;
+        els.queueHeading.textContent = 'Up Next Queue (' + queue.length + ')';
+        els.queueList.textContent = '';
+
+        if (!queue.length) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = 'Queue is empty. Add a song above!';
+          els.queueList.appendChild(empty);
+          return;
+        }
+
+        queue.forEach(function (item, index) {
+          var row = document.createElement('div');
+          row.className = 'queue-item';
+          row.setAttribute('data-index', String(index));
+
+          var handle = document.createElement('div');
+          handle.className = 'drag-handle';
+          handle.setAttribute('aria-label', 'Drag to reorder');
+          handle.textContent = '\u2261';
+          attachDragHandle(handle, row, index);
+
+          var idxBadge = document.createElement('div');
+          idxBadge.className = 'queue-index';
+          idxBadge.textContent = '#' + (index + 1);
+
+          var body = document.createElement('div');
+          body.className = 'item-body';
+
+          var title = document.createElement('div');
+          title.className = 'item-title';
+          title.textContent = item.title || 'Untitled';
+
+          var meta = document.createElement('div');
+          meta.className = 'item-meta';
+          var singer = item.singerName || 'Guest';
+          var st = Number(item.semitoneOffset) || 0;
+          meta.textContent = st !== 0 ? (singer + ' \u2022 Key ' + formatSemitones(st)) : singer;
+
+          body.appendChild(title);
+          body.appendChild(meta);
+
+          var actions = document.createElement('div');
+          actions.className = 'queue-actions';
+
+          var upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'icon-btn';
+          upBtn.setAttribute('aria-label', 'Move up');
+          upBtn.textContent = '\u2191';
+          upBtn.disabled = index === 0;
+          upBtn.addEventListener('click', function () {
+            sendCommand('QUEUE_REORDER', { fromIndex: index, toIndex: index - 1 });
+          });
+
+          var downBtn = document.createElement('button');
+          downBtn.type = 'button';
+          downBtn.className = 'icon-btn';
+          downBtn.setAttribute('aria-label', 'Move down');
+          downBtn.textContent = '\u2193';
+          downBtn.disabled = index === queue.length - 1;
+          downBtn.addEventListener('click', function () {
+            sendCommand('QUEUE_REORDER', { fromIndex: index, toIndex: index + 1 });
+          });
+
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'icon-btn btn-danger';
+          delBtn.setAttribute('aria-label', 'Remove from queue');
+          delBtn.textContent = '\u2715';
+          delBtn.addEventListener('click', function () {
+            sendCommand('QUEUE_REMOVE', { id: item.id });
+          });
+
+          actions.appendChild(upBtn);
+          actions.appendChild(downBtn);
+          actions.appendChild(delBtn);
+
+          row.appendChild(handle);
+          row.appendChild(idxBadge);
+          row.appendChild(body);
+          row.appendChild(actions);
+          els.queueList.appendChild(row);
+        });
+      }
+
+      loadSingers();
+      connectWebSocket();
+    })();
+  </script>
+</body>
+</html>

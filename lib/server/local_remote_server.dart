@@ -1,0 +1,661 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:network_info_plus/network_info_plus.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_router/shelf_router.dart';
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import '../core/constants.dart';
+import '../data/youtube/stream_extractor.dart';
+import '../features/queue/queue_controller.dart';
+import '../player/karaoke_player_controller.dart';
+
+/// Live snapshot of the embedded LAN HTTP + WebSocket remote server.
+@immutable
+class RemoteServerInfo {
+  const RemoteServerInfo({
+    required this.isRunning,
+    this.lanIp,
+    required this.port,
+    this.connectedClients = 0,
+    this.errorMessage,
+  });
+
+  final bool isRunning;
+  final String? lanIp;
+  final int port;
+  final int connectedClients;
+  final String? errorMessage;
+
+  static const RemoteServerInfo stopped = RemoteServerInfo(
+    isRunning: false,
+    port: kRemoteServerPort,
+  );
+
+  String? get url {
+    final String? ip = lanIp;
+    if (!isRunning || ip == null || ip.isEmpty) {
+      return null;
+    }
+    return 'http://$ip:$port';
+  }
+
+  RemoteServerInfo copyWith({
+    bool? isRunning,
+    String? lanIp,
+    int? port,
+    int? connectedClients,
+    String? errorMessage,
+    bool clearLanIp = false,
+    bool clearError = false,
+  }) {
+    return RemoteServerInfo(
+      isRunning: isRunning ?? this.isRunning,
+      lanIp: clearLanIp ? null : (lanIp ?? this.lanIp),
+      port: port ?? this.port,
+      connectedClients: connectedClients ?? this.connectedClients,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class RemoteServerInfoNotifier extends Notifier<RemoteServerInfo> {
+  @override
+  RemoteServerInfo build() => RemoteServerInfo.stopped;
+
+  void update(RemoteServerInfo next) {
+    state = next;
+  }
+}
+
+final remoteServerInfoProvider =
+    NotifierProvider<RemoteServerInfoNotifier, RemoteServerInfo>(
+  RemoteServerInfoNotifier.new,
+);
+
+/// Embedded server lifecycle provider. Intentionally does NOT call `start()`
+/// during provider creation so widget tests mounting [StageScreen] never bind
+/// a real socket; `StageCastApp` starts it explicitly on boot.
+final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
+  final LocalRemoteServer server = LocalRemoteServer(
+    extractor: ref.read(streamExtractorProvider),
+    stageController: ref.read(stageControllerProvider.notifier),
+    readStageState: () => ref.read(stageControllerProvider),
+    onInfoChanged: (RemoteServerInfo info) {
+      ref.read(remoteServerInfoProvider.notifier).update(info);
+    },
+  );
+
+  ref.listen<StageState>(
+    stageControllerProvider,
+    (StageState? prev, StageState next) {
+      server.broadcastState(next);
+    },
+  );
+
+  ref.onDispose(() {
+    unawaited(server.stop());
+  });
+
+  return server;
+});
+
+const String _kFallbackRemoteHtml = '''
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>StageCast Remote</title></head>
+<body style="background:#0D1117;color:#F0F6FC;font-family:sans-serif;padding:24px;">
+  <h1>StageCast Remote</h1>
+  <p>Remote UI asset could not be loaded.</p>
+</body>
+</html>
+''';
+
+/// Embedded `shelf` HTTP + WebSocket hub serving the self-contained mobile
+/// guest remote and synchronizing playback/queue/DSP state over the local LAN.
+class LocalRemoteServer {
+  LocalRemoteServer({
+    required StreamExtractorRepository extractor,
+    required StageController stageController,
+    required StageState Function() readStageState,
+    void Function(RemoteServerInfo info)? onInfoChanged,
+    int port = kRemoteServerPort,
+    InternetAddress? bindAddress,
+    Future<String> Function()? htmlLoader,
+    Future<String?> Function()? lanIpResolver,
+    Future<List<Map<String, Object?>>> Function()? singersLoader,
+  })  : _extractor = extractor,
+        _stageController = stageController,
+        _readStageState = readStageState,
+        _onInfoChanged = onInfoChanged,
+        _port = port,
+        _bindAddress = bindAddress,
+        _htmlLoader =
+            htmlLoader ?? (() => rootBundle.loadString(kRemoteHtmlAssetPath)),
+        _lanIpResolver = lanIpResolver ?? discoverLanIp,
+        _singersLoader =
+            singersLoader ?? (() async => const <Map<String, Object?>>[]);
+
+  final StreamExtractorRepository _extractor;
+  final StageController _stageController;
+  final StageState Function() _readStageState;
+  final void Function(RemoteServerInfo info)? _onInfoChanged;
+  final int _port;
+  final InternetAddress? _bindAddress;
+  final Future<String> Function() _htmlLoader;
+  final Future<String?> Function() _lanIpResolver;
+  final Future<List<Map<String, Object?>>> Function() _singersLoader;
+
+  HttpServer? _httpServer;
+  String _cachedHtml = _kFallbackRemoteHtml;
+  final Set<WebSocketChannel> _clients = <WebSocketChannel>{};
+  String? _lastBroadcastJson;
+  bool _starting = false;
+
+  RemoteServerInfo _currentInfo = RemoteServerInfo.stopped;
+  RemoteServerInfo get currentInfo => _currentInfo;
+
+  /// Discovers the dongle's LAN IPv4 address via `network_info_plus`, falling
+  /// back to scanning `NetworkInterface.list` for Ethernet-connected boxes.
+  static Future<String?> discoverLanIp() async {
+    try {
+      final String? wifiIp = (await NetworkInfo().getWifiIP())?.trim();
+      if (_isUsableLanIpv4(wifiIp)) {
+        return wifiIp;
+      }
+    } catch (_) {
+      // Fall back to enumerating local network interfaces.
+    }
+
+    try {
+      final List<NetworkInterface> interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      String? nonLinkLocalFallback;
+      for (final NetworkInterface iface in interfaces) {
+        for (final InternetAddress addr in iface.addresses) {
+          final String value = addr.address.trim();
+          if (!_isUsableLanIpv4(value)) continue;
+          if (_isPrivateRfc1918(value)) {
+            return value;
+          }
+          if (!value.startsWith('169.254.')) {
+            nonLinkLocalFallback ??= value;
+          }
+        }
+      }
+      return nonLinkLocalFallback;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _isUsableLanIpv4(String? ip) {
+    if (ip == null || ip.isEmpty) return false;
+    if (ip == '0.0.0.0' || ip.startsWith('127.')) return false;
+    return true;
+  }
+
+  static bool _isPrivateRfc1918(String ip) {
+    if (ip.startsWith('192.168.') || ip.startsWith('10.')) return true;
+    final List<String> parts = ip.split('.');
+    if (parts.length == 4 && parts[0] == '172') {
+      final int? second = int.tryParse(parts[1]);
+      return second != null && second >= 16 && second <= 31;
+    }
+    return false;
+  }
+
+  /// Starts the HTTP + WebSocket server and caches `assets/web/remote.html`.
+  Future<void> start() async {
+    if (_httpServer != null || _starting) return;
+    _starting = true;
+
+    try {
+      try {
+        _cachedHtml = await _htmlLoader();
+      } catch (e, st) {
+        debugPrint('Failed to load $kRemoteHtmlAssetPath: $e\n$st');
+        _cachedHtml = _kFallbackRemoteHtml;
+      }
+
+      final String? lanIp = await _lanIpResolver();
+
+      final Router router = Router()
+        ..get('/', _handleRoot)
+        ..get('/favicon.ico', _handleFavicon)
+        ..get('/api/search', _handleSearch)
+        ..get('/api/singers', _handleSingers)
+        ..get(
+          '/ws',
+          webSocketHandler((WebSocketChannel socket, String? protocol) {
+            _handleWebSocketClient(socket);
+          }),
+        );
+
+      final HttpServer server = await shelf_io.serve(
+        router.call,
+        _bindAddress ?? InternetAddress.anyIPv4,
+        _port,
+      );
+      _httpServer = server;
+      _emitInfo(
+        RemoteServerInfo(
+          isRunning: true,
+          lanIp: lanIp,
+          port: server.port,
+          connectedClients: _clients.length,
+        ),
+      );
+    } catch (e, st) {
+      debugPrint('Failed to start LocalRemoteServer on port $_port: $e\n$st');
+      _emitInfo(
+        RemoteServerInfo(
+          isRunning: false,
+          port: _port,
+          errorMessage: 'Remote server unavailable on port $_port.',
+        ),
+      );
+    } finally {
+      _starting = false;
+    }
+  }
+
+  /// Re-checks the device LAN IP (e.g. after returning from Wi-Fi settings).
+  Future<void> refreshLanIp() async {
+    if (_httpServer == null) return;
+    final String? nextIp = await _lanIpResolver();
+    if (nextIp != _currentInfo.lanIp) {
+      _emitInfo(
+        _currentInfo.copyWith(
+          lanIp: nextIp,
+          clearLanIp: nextIp == null,
+        ),
+      );
+    }
+  }
+
+  /// Stops the server and closes all active WebSocket connections.
+  Future<void> stop() async {
+    final List<WebSocketChannel> clients = List<WebSocketChannel>.from(_clients);
+    _clients.clear();
+    _lastBroadcastJson = null;
+
+    for (final WebSocketChannel client in clients) {
+      try {
+        await client.sink.close();
+      } catch (_) {
+        // Ignore errors while tearing down stale sockets.
+      }
+    }
+
+    final HttpServer? server = _httpServer;
+    _httpServer = null;
+    if (server != null) {
+      try {
+        await server.close(force: true);
+      } catch (_) {
+        // Ignore errors while closing server.
+      }
+    }
+
+    _emitInfo(RemoteServerInfo.stopped);
+  }
+
+  Response _handleRoot(Request request) {
+    return Response.ok(
+      _cachedHtml,
+      headers: const <String, String>{
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+    );
+  }
+
+  Response _handleFavicon(Request request) => Response(204);
+
+  Future<Response> _handleSearch(Request request) async {
+    final String query = (request.url.queryParameters['q'] ?? '').trim();
+    if (query.isEmpty) {
+      return _jsonResponse(const <Object?>[]);
+    }
+
+    final String karaokeParam =
+        (request.url.queryParameters['karaoke'] ?? 'true').trim().toLowerCase();
+    final bool karaokeOnly = karaokeParam != 'false' && karaokeParam != '0';
+
+    try {
+      final List<YoutubeTrack> tracks =
+          await _extractor.search(query, karaokeOnly: karaokeOnly);
+      final List<Map<String, Object?>> body = tracks
+          .map(
+            (YoutubeTrack t) => <String, Object?>{
+              'videoId': t.videoId,
+              'title': t.title,
+              'channel': t.channelName,
+              'durationSec': t.durationSec,
+              'thumbnailUrl': t.thumbnailUrl,
+            },
+          )
+          .toList(growable: false);
+      return _jsonResponse(body);
+    } catch (e, st) {
+      final String message = toUserFacingErrorMessage(
+        e,
+        fallback: 'YouTube search failed.',
+        stackTrace: st,
+      );
+      return _jsonResponse(
+        <String, Object?>{'error': message},
+        statusCode: HttpStatus.badGateway,
+      );
+    }
+  }
+
+  Future<Response> _handleSingers(Request request) async {
+    try {
+      final List<Map<String, Object?>> singers = await _singersLoader();
+      return _jsonResponse(singers);
+    } catch (e, st) {
+      debugPrint('Failed to load singers list: $e\n$st');
+      return _jsonResponse(const <Object?>[]);
+    }
+  }
+
+  Response _jsonResponse(
+    Object body, {
+    int statusCode = HttpStatus.ok,
+  }) {
+    return Response(
+      statusCode,
+      body: jsonEncode(body),
+      headers: const <String, String>{
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+    );
+  }
+
+  void _handleWebSocketClient(WebSocketChannel socket) {
+    _clients.add(socket);
+    _updateClientCount();
+
+    // Immediately sync the newly connected phone.
+    final String initialPayload =
+        jsonEncode(buildStateSyncPayload(_readStageState()));
+    _lastBroadcastJson = initialPayload;
+    _safeSend(socket, initialPayload);
+
+    socket.stream.listen(
+      (dynamic message) {
+        _handleClientMessage(message);
+      },
+      onDone: () {
+        if (_clients.remove(socket)) {
+          _updateClientCount();
+        }
+      },
+      onError: (Object error) {
+        debugPrint('WebSocket client error: $error');
+        if (_clients.remove(socket)) {
+          _updateClientCount();
+        }
+      },
+      cancelOnError: true,
+    );
+  }
+
+  void _safeSend(WebSocketChannel socket, String encodedJson) {
+    try {
+      socket.sink.add(encodedJson);
+    } catch (_) {
+      if (_clients.remove(socket)) {
+        _updateClientCount();
+      }
+    }
+  }
+
+  void _updateClientCount() {
+    if (_clients.isEmpty) {
+      _lastBroadcastJson = null;
+    }
+    if (_httpServer != null) {
+      _emitInfo(_currentInfo.copyWith(connectedClients: _clients.length));
+    }
+  }
+
+  void _emitInfo(RemoteServerInfo next) {
+    _currentInfo = next;
+    _onInfoChanged?.call(next);
+  }
+
+  /// Broadcasts a deduplicated `STATE_SYNC` frame to all connected phones.
+  void broadcastState(StageState state) {
+    if (_clients.isEmpty) {
+      _lastBroadcastJson = null;
+      return;
+    }
+
+    final String encoded = jsonEncode(buildStateSyncPayload(state));
+    if (encoded == _lastBroadcastJson) {
+      return;
+    }
+    _lastBroadcastJson = encoded;
+
+    for (final WebSocketChannel client in List<WebSocketChannel>.from(_clients)) {
+      _safeSend(client, encoded);
+    }
+  }
+
+  /// Serializes [StageState] strictly per `docs/03_API_Contract.md` §3.2.
+  static Map<String, Object?> buildStateSyncPayload(StageState state) {
+    final String status = _mapWireStatus(state);
+    final int positionSec =
+        state.playback.positionMs > 0 ? state.playback.positionMs ~/ 1000 : 0;
+    final int durationSec = state.playback.durationMs > 0
+        ? state.playback.durationMs ~/ 1000
+        : (state.currentTrack?.durationSec ?? 0);
+
+    final QueueItem? track = state.currentTrack;
+    final Map<String, Object?>? currentTrackJson = track == null
+        ? null
+        : <String, Object?>{
+            'id': track.id,
+            'videoId': track.videoId,
+            'title': track.title,
+            'singerName': track.singerName,
+            'semitoneOffset': state.playback.semitones,
+            'tempoMultiplier': state.playback.tempo,
+            'vocalCut': track.vocalCut,
+            'lyricsAvailable': false,
+          };
+
+    final List<Map<String, Object?>> queueJson = state.queue
+        .map(
+          (QueueItem item) => <String, Object?>{
+            'id': item.id,
+            'title': item.title,
+            'singerName': item.singerName,
+            'semitoneOffset': item.semitoneOffset,
+          },
+        )
+        .toList(growable: false);
+
+    return <String, Object?>{
+      'type': 'STATE_SYNC',
+      'payload': <String, Object?>{
+        'status': status,
+        'positionSec': positionSec,
+        'durationSec': durationSec,
+        'currentTrack': currentTrackJson,
+        'queue': queueJson,
+        'hostLocked': state.hostLocked,
+      },
+    };
+  }
+
+  static String _mapWireStatus(StageState state) {
+    if (state.extractionError != null ||
+        state.playback.status == KaraokePlaybackStatus.error) {
+      return 'ERROR';
+    }
+    if (state.isResolvingStream ||
+        state.playback.status == KaraokePlaybackStatus.buffering) {
+      return 'BUFFERING';
+    }
+    if (state.currentTrack == null) {
+      return 'IDLE';
+    }
+    return switch (state.playback.status) {
+      KaraokePlaybackStatus.playing => 'PLAYING',
+      KaraokePlaybackStatus.paused => 'PAUSED',
+      KaraokePlaybackStatus.ended => 'ENDED',
+      KaraokePlaybackStatus.buffering => 'BUFFERING',
+      KaraokePlaybackStatus.error => 'ERROR',
+      KaraokePlaybackStatus.idle => 'IDLE',
+    };
+  }
+
+  void _handleClientMessage(dynamic raw) {
+    if (raw is! String) return;
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return;
+    }
+    if (decoded is! Map<Object?, Object?>) return;
+
+    final String? type = (decoded['type'] as String?)?.trim().toUpperCase();
+    if (type == null || type.isEmpty) return;
+
+    final Object? rawPayload = decoded['payload'];
+    final Map<String, Object?> payload = rawPayload is Map
+        ? rawPayload.map(
+            (Object? key, Object? value) =>
+                MapEntry<String, Object?>(key.toString(), value),
+          )
+        : const <String, Object?>{};
+
+    switch (type) {
+      case 'QUEUE_ADD':
+        _handleQueueAdd(payload);
+      case 'QUEUE_REORDER':
+        _handleQueueReorder(payload);
+      case 'QUEUE_REMOVE':
+        _handleQueueRemove(payload);
+      case 'SET_PITCH':
+        _handleSetPitch(payload);
+      case 'SET_TEMPO':
+        _handleSetTempo(payload);
+      case 'TOGGLE_VOCAL_CUT':
+        _handleToggleVocalCut(payload);
+      case 'PLAYER_ACTION':
+        _handlePlayerAction(payload);
+      case 'PLAY_SFX':
+        _handlePlaySfx(payload);
+      default:
+        break;
+    }
+  }
+
+  void _handleQueueAdd(Map<String, Object?> payload) {
+    final String videoId = (payload['videoId'] as String?)?.trim() ?? '';
+    final String title = (payload['title'] as String?)?.trim() ?? '';
+    if (videoId.isEmpty || title.isEmpty) return;
+
+    final String channelName =
+        ((payload['channelName'] ?? payload['channel']) as String?)?.trim() ??
+            '';
+    final int durationSec = (payload['durationSec'] as num?)?.toInt() ?? 0;
+    final String thumbnailUrl =
+        (payload['thumbnailUrl'] as String?)?.trim() ?? '';
+    final String rawSinger = (payload['singerName'] as String?)?.trim() ?? '';
+    final String singerName = rawSinger.isEmpty ? 'Guest' : rawSinger;
+
+    unawaited(
+      _stageController.enqueue(
+        YoutubeTrack(
+          videoId: videoId,
+          title: title,
+          channelName: channelName,
+          durationSec: durationSec < 0 ? 0 : durationSec,
+          thumbnailUrl: thumbnailUrl,
+        ),
+        singerName: singerName,
+      ),
+    );
+  }
+
+  void _handleQueueReorder(Map<String, Object?> payload) {
+    final int? fromIndex = (payload['fromIndex'] as num?)?.toInt();
+    final int? toIndex = (payload['toIndex'] as num?)?.toInt();
+    if (fromIndex == null || toIndex == null) return;
+    _stageController.moveQueueItem(fromIndex, toIndex);
+  }
+
+  void _handleQueueRemove(Map<String, Object?> payload) {
+    final String id = (payload['id'] as String?)?.trim() ?? '';
+    if (id.isEmpty) return;
+    _stageController.removeFromQueue(id);
+  }
+
+  void _handleSetPitch(Map<String, Object?> payload) {
+    final num? semitones = payload['semitoneOffset'] as num?;
+    if (semitones == null) return;
+    unawaited(_stageController.setPitch(semitones.round()));
+  }
+
+  void _handleSetTempo(Map<String, Object?> payload) {
+    final num? tempo = payload['tempoMultiplier'] as num?;
+    if (tempo == null) return;
+    unawaited(_stageController.setTempo(tempo.toDouble()));
+  }
+
+  void _handleToggleVocalCut(Map<String, Object?> payload) {
+    final Object? enabled = payload['enabled'];
+    if (enabled is! bool) return;
+    _stageController.setVocalCut(enabled);
+  }
+
+  void _handlePlayerAction(Map<String, Object?> payload) {
+    final String action =
+        (payload['action'] as String?)?.trim().toUpperCase() ?? '';
+    switch (action) {
+      case 'PLAY_PAUSE':
+        unawaited(_stageController.togglePlayPause());
+      case 'NEXT':
+        unawaited(_stageController.skipToNext());
+      case 'RESTART':
+        unawaited(_stageController.restartCurrent());
+      case 'SEEK_REL':
+        final int deltaMs;
+        if (payload['deltaMs'] is num) {
+          deltaMs = (payload['deltaMs'] as num).round();
+        } else if (payload['deltaSec'] is num) {
+          deltaMs = ((payload['deltaSec'] as num).toDouble() * 1000).round();
+        } else {
+          deltaMs = 10000;
+        }
+        unawaited(_stageController.seekRelative(deltaMs));
+      default:
+        break;
+    }
+  }
+
+  void _handlePlaySfx(Map<String, Object?> payload) {
+    final String sfxId =
+        (payload['sfxId'] as String?)?.trim().toLowerCase() ?? '';
+    if (sfxId.isEmpty) return;
+    _stageController.triggerSfx(sfxId);
+  }
+}

@@ -17,6 +17,7 @@ class TvFocusButton extends StatefulWidget {
     this.selected = false,
     this.compact = false,
     this.padding,
+    this.onFocusChange,
   });
 
   final String label;
@@ -27,6 +28,7 @@ class TvFocusButton extends StatefulWidget {
   final bool selected;
   final bool compact;
   final EdgeInsetsGeometry? padding;
+  final ValueChanged<bool>? onFocusChange;
 
   @override
   State<TvFocusButton> createState() => _TvFocusButtonState();
@@ -45,12 +47,12 @@ class _TvFocusButtonState extends State<TvFocusButton> {
     final Color backgroundColor = _isFocused
         ? kFocusSurface
         : widget.selected
-            ? const Color(0xFF163240)
+            ? kSelectedSurface
             : kHudSurfaceElevated;
     final Color borderColor = _isFocused
         ? kFocusCyan
         : widget.selected
-            ? const Color(0xFF00A7BD)
+            ? kSelectedBorder
             : kHudBorder;
     final Color foregroundColor = enabled
         ? (_isFocused ? kFocusCyan : kTextPrimary)
@@ -63,24 +65,30 @@ class _TvFocusButtonState extends State<TvFocusButton> {
         );
 
     return FocusableActionDetector(
-      enabled: enabled,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (focused) {
         if (_isFocused != focused) {
           setState(() => _isFocused = focused);
         }
+        widget.onFocusChange?.call(focused);
       },
       shortcuts: const <ShortcutActivator, Intent>{
-        SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
-        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.select, includeRepeats: false):
+            ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
+            ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter, includeRepeats: false):
+            ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+            ActivateIntent(),
       },
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
-            _trigger();
+            if (enabled) {
+              _trigger();
+            }
             return null;
           },
         ),

@@ -3,6 +3,7 @@ package com.stagecast.tv.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -41,6 +42,7 @@ class KaraokePlayerPlugin private constructor(
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, Player.Listener {
 
     companion object {
+        private const val TAG = "KaraokePlayerPlugin"
         const val METHOD_CHANNEL = "com.stagecast.tv/player"
         const val EVENT_CHANNEL = "com.stagecast.tv/player_events"
         const val SURFACE_VIEW_TYPE = "com.stagecast.tv/karaoke_surface"
@@ -284,7 +286,8 @@ class KaraokePlayerPlugin private constructor(
                 else -> result.notImplemented()
             }
         } catch (t: Throwable) {
-            result.error("PLAYER_ERROR", t.message ?: "Unexpected player error", null)
+            Log.e(TAG, "Method call '${call.method}' failed", t)
+            result.error("PLAYER_ERROR", "Unexpected player error.", null)
         }
     }
 
@@ -375,9 +378,32 @@ class KaraokePlayerPlugin private constructor(
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        lastErrorMessage = "${error.errorCodeName}: ${error.localizedMessage ?: error.message ?: "Playback error"}"
+        Log.e(TAG, "Playback error: ${error.errorCodeName}", error)
+        lastErrorMessage = friendlyPlaybackError(error)
         stopTicker()
         emitState()
+    }
+
+    private fun friendlyPlaybackError(error: PlaybackException): String {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                "Lost connection while streaming. Check your TV's Wi-Fi."
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Stream timed out. Please try again."
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                "Stream expired or was rejected. Press Retry to reload."
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "Video stream could not be found."
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+                "Your TV couldn't decode this video format. Try another version."
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                "Unsupported stream format. Try another version."
+            else ->
+                "Playback failed. Press Retry or skip to the next song."
+        }
     }
 
     private fun updateTickerState() {

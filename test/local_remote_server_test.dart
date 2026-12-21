@@ -70,7 +70,7 @@ void main() {
   late ProviderContainer container;
   late LocalRemoteServer server;
   late List<RemoteServerInfo> infoUpdates;
-  HttpOverrides? _previousHttpOverrides;
+  HttpOverrides? previousHttpOverrides;
 
   Future<Map<String, Object?>> nextStateSync(
     StreamIterator<dynamic> iterator,
@@ -102,7 +102,7 @@ void main() {
   }
 
   setUp(() async {
-    _previousHttpOverrides = HttpOverrides.current;
+    previousHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = _RealHttpOverrides();
     playerCalls = <MethodCall>[];
     playerEvents = StreamController<dynamic>.broadcast();
@@ -172,7 +172,7 @@ void main() {
 
   tearDown(() async {
     await server.stop();
-    HttpOverrides.global = _previousHttpOverrides;
+    HttpOverrides.global = previousHttpOverrides;
     container.dispose();
     player.dispose();
     await playerEvents.close();

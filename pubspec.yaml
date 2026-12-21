@@ -1,5 +1,5 @@
 name: stagecast
-description: "A new Flutter project."
+description: "StageCast TV — 10-foot Android TV Karaoke Kiosk"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -30,10 +30,20 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  youtube_explode_dart: ^3.1.0
+  shelf: ^1.4.2
+  shelf_router: ^1.1.4
+  shelf_web_socket: ^2.0.0
+  web_socket_channel: ^3.0.1
+  qr_flutter: ^4.1.0
+  network_info_plus: ^6.1.0
+  drift: ^2.22.0
+  sqlite3_flutter_libs: ^0.5.24
+  path_provider: ^2.1.5
+  http: ^1.2.2
+  uuid: ^4.5.1
+  wakelock_plus: ^1.2.8
 
 dev_dependencies:
   flutter_test:

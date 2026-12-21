@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Dark stage background -->
+    <path
+        android:fillColor="#0D1117"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle spotlight bands -->
+    <path
+        android:fillColor="#161B22"
+        android:pathData="M0,124L320,104L320,180L0,180Z" />
+    <!-- Top and bottom cyan stage bars -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M0,0h320v4h-320z" />
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M24,142h272v3h-272z" />
+    <!-- Stylized microphone emblem centered -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M148,46c0,-6.63 5.37,-12 12,-12s12,5.37 12,12v28c0,6.63 -5.37,12 -12,12s-12,-5.37 -12,-12z" />
+    <path
+        android:fillColor="#0D1117"
+        android:pathData="M152,52h16v3h-16zM152,60h16v3h-16zM152,68h16v3h-16z" />
+    <path
+        android:strokeColor="#F0F6FC"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M138,72c0,12.15 9.85,22 22,22s22,-9.85 22,-22" />
+    <path
+        android:strokeColor="#F0F6FC"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M160,94v20M146,114h28" />
+    <!-- Left & right sound wave bars -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M112,62h5v24h-5zM100,68h5v12h-5zM88,58h5v32h-5zM203,62h5v24h-5zM215,68h5v12h-5zM227,58h5v32h-5z" />
+    <!-- Corner framing ticks -->
+    <path
+        android:fillColor="#30363D"
+        android:pathData="M24,22h24v3h-24zM24,22h3v20h-3zM272,22h24v3h-24zM293,22h3v20h-3z" />
+</vector>

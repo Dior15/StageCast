@@ -1,0 +1,537 @@
+import 'dart:async';
+
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stagecast/core/stage_theme.dart';
+import 'package:stagecast/core/tv_ui_scale_box.dart';
+import 'package:stagecast/data/db/app_database.dart';
+import 'package:stagecast/data/lyrics/lrclib_client.dart';
+import 'package:stagecast/data/youtube/stream_extractor.dart';
+import 'package:stagecast/features/queue/queue_controller.dart';
+import 'package:stagecast/features/queue/stage_drawer.dart';
+import 'package:stagecast/features/settings/app_settings.dart';
+import 'package:stagecast/features/settings/settings_controller.dart';
+import 'package:stagecast/features/settings/settings_modal.dart';
+import 'package:stagecast/features/settings/settings_storage.dart';
+import 'package:stagecast/features/stage/lyrics_overlay.dart';
+import 'package:stagecast/features/stage/stage_screen.dart';
+import 'package:stagecast/features/stage/transition_banner.dart';
+import 'package:stagecast/player/karaoke_player_controller.dart';
+import 'package:stagecast/player/karaoke_video_surface.dart';
+import 'package:stagecast/server/local_remote_server.dart';
+
+class _FakeLyricsRepository implements LyricsRepository {
+  @override
+  Future<SyncedLyrics?> fetchSyncedLyrics({
+    required String videoId,
+    required String title,
+    String channelName = '',
+    int durationSec = 0,
+  }) async {
+    return const SyncedLyrics(
+      trackName: 'Bohemian Rhapsody',
+      artistName: 'Queen',
+      lines: <LyricLine>[
+        LyricLine(timestampMs: 0, text: 'Is this the real life?'),
+        LyricLine(timestampMs: 1000, text: 'Is this just fantasy?'),
+      ],
+    );
+  }
+}
+
+class _FakeExtractor implements StreamExtractorRepository {
+  @override
+  Future<List<YoutubeTrack>> search(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+  }) async {
+    return const <YoutubeTrack>[
+      YoutubeTrack(
+        videoId: 'yt-1',
+        title: 'Bohemian Rhapsody (Karaoke)',
+        channelName: 'Sing King',
+        durationSec: 354,
+        thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+      ),
+      YoutubeTrack(
+        videoId: 'yt-2',
+        title: "Don't Stop Believin' (Karaoke)",
+        channelName: 'Karafun',
+        durationSec: 251,
+        thumbnailUrl: 'https://example.invalid/thumb2.jpg',
+      ),
+    ];
+  }
+
+  @override
+  Future<ResolvedStream> resolveStreams(String videoId) async {
+    return ResolvedStream(
+      videoId: videoId,
+      videoUrl: 'https://cdn/$videoId/video.mp4',
+      audioUrl: 'https://cdn/$videoId/audio.opus',
+      videoWidth: 1920,
+      videoHeight: 1080,
+      fps: 30,
+      videoCodec: 'avc1.640028',
+      audioCodec: 'opus',
+      audioBitrateBps: 160000,
+      isMerged: true,
+      extractedAt: DateTime.utc(2026, 12, 21),
+    );
+  }
+}
+
+class _SpyLocalRemoteServer extends LocalRemoteServer {
+  _SpyLocalRemoteServer({
+    required super.extractor,
+    required super.stageController,
+    required super.readStageState,
+    super.onInfoChanged,
+  });
+
+  int startCalls = 0;
+  int stopCalls = 0;
+  int? lastStartPort;
+
+  @override
+  Future<void> start({int? port}) async {
+    startCalls++;
+    lastStartPort = port;
+    // Do not bind a real socket in widget tests.
+  }
+
+  @override
+  Future<void> stop() async {
+    stopCalls++;
+  }
+
+  @override
+  Future<void> refreshLanIp() async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const MethodChannel methodChannel =
+      MethodChannel('test.stagecast.settings/player');
+  const EventChannel eventChannel =
+      EventChannel('test.stagecast.settings/player_events');
+  const MethodChannel platformViewsChannel =
+      MethodChannel('flutter/platform_views');
+
+  late StreamController<dynamic> events;
+  late _FakeExtractor fakeExtractor;
+  late AppDatabase testDb;
+  late KaraokePlayerController player;
+  late MemorySettingsStorage storage;
+  late _SpyLocalRemoteServer spyServer;
+
+  void assertNoBlurOrOpacity() {
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+  }
+
+  Future<ProviderContainer> pumpStage(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider.overrideWithValue(_FakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+        settingsStorageProvider.overrideWithValue(storage),
+        localRemoteServerProvider.overrideWith((Ref ref) {
+          spyServer = _SpyLocalRemoteServer(
+            extractor: ref.read(streamExtractorProvider),
+            stageController: ref.read(stageControllerProvider.notifier),
+            readStageState: () => ref.read(stageControllerProvider),
+            onInfoChanged: (RemoteServerInfo info) {
+              ref.read(remoteServerInfoProvider.notifier).update(info);
+            },
+          );
+          return spyServer;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: StageTheme.midnightLounge.toThemeData(),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    return container;
+  }
+
+  setUp(() async {
+    events = StreamController<dynamic>.broadcast();
+    fakeExtractor = _FakeExtractor();
+    testDb = AppDatabase.forTesting(NativeDatabase.memory());
+    storage = MemorySettingsStorage();
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+      if (call.method == 'getState') {
+        return const <String, Object?>{
+          'status': 'idle',
+          'isPlaying': false,
+          'positionMs': 0,
+          'durationMs': 0,
+          'semitones': 0,
+          'pitchMultiplier': 1.0,
+          'tempo': 1.0,
+          'videoWidth': 0,
+          'videoHeight': 0,
+          'isMergedStream': false,
+        };
+      }
+      return null;
+    });
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(platformViewsChannel, (MethodCall call) async {
+      return null;
+    });
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+      eventChannel,
+      MockStreamHandler.inline(
+        onListen: (Object? arguments, MockStreamHandlerEventSink sink) {
+          events.stream.listen(sink.success);
+        },
+      ),
+    );
+
+    player = KaraokePlayerController(
+      methodChannel: methodChannel,
+      eventChannel: eventChannel,
+    );
+    await player.initialize();
+  });
+
+  tearDown(() async {
+    await testDb.close();
+    player.dispose();
+    await events.close();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(platformViewsChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(eventChannel, null);
+  });
+
+  testWidgets(
+      'opens Settings from Idle top bar and from Side Drawer, closes with BACK',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+
+    // Open from Idle top bar
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Phone Remote'), findsOneWidget);
+    expect(find.text('Playback'), findsOneWidget);
+    expect(find.text('Data & About'), findsOneWidget);
+    assertNoBlurOrOpacity();
+
+    // Close with BACK
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsNothing);
+
+    // Open from Side Drawer header
+    await tester.tap(find.text('Controls (0)'));
+    await tester.pump();
+    expect(find.text('Stage Controls'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StageDrawer),
+        matching: find.text('Settings'),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(find.text('Stage Controls'), findsNothing);
+    assertNoBlurOrOpacity();
+  });
+
+  testWidgets('switches theme live across StageScreen with zero blur/Opacity',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+
+    await tester.tap(find.text('Golden Stage'));
+    await tester.pump();
+    expect(
+      container.read(appSettingsProvider).themeId,
+      equals(StageThemeId.goldenStage),
+    );
+    expect(
+      StageTheme.of(tester.element(find.byType(SettingsModal))).id,
+      equals(StageThemeId.goldenStage),
+    );
+    assertNoBlurOrOpacity();
+
+    await tester.tap(find.text('Daylight Studio'));
+    await tester.pump();
+    expect(
+      container.read(appSettingsProvider).themeId,
+      equals(StageThemeId.daylightStudio),
+    );
+    final StageTheme activeTheme =
+        StageTheme.of(tester.element(find.byType(SettingsModal)));
+    expect(activeTheme.brightness, equals(Brightness.light));
+    expect(activeTheme.lyricsOverlayBg, equals(const Color(0xB3000000)));
+    assertNoBlurOrOpacity();
+  });
+
+  testWidgets(
+      'UI scale 0.85x and 1.20x render at 960x540 without overflow and keep KaraokeVideoSurface unscaled',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    final SettingsController settings =
+        container.read(appSettingsProvider.notifier);
+
+    // Check Idle stage at 0.85x and 1.20x.
+    await settings.setUiScale(0.85);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await settings.setUiScale(1.20);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // Check Settings modal at 1.20x.
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    // Start playback and confirm KaraokeVideoSurface is NOT inside TvUiScaleBox.
+    await container.read(stageControllerProvider.notifier).playNow(
+          const YoutubeTrack(
+            videoId: 'yt-1',
+            title: 'Bohemian Rhapsody (Karaoke)',
+            channelName: 'Sing King',
+            durationSec: 354,
+            thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+          ),
+        );
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 12000,
+      durationMs: 354000,
+      videoWidth: 1920,
+      videoHeight: 1080,
+      isMergedStream: true,
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.byType(KaraokeVideoSurface),
+        matching: find.byType(TvUiScaleBox),
+      ),
+      findsNothing,
+    );
+    assertNoBlurOrOpacity();
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('Lyrics text size scales LyricsOverlay font sizes',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    await container.read(appSettingsProvider.notifier).setLyricsTextScale(1.30);
+
+    await container.read(stageControllerProvider.notifier).playNow(
+          const YoutubeTrack(
+            videoId: 'yt-1',
+            title: 'Bohemian Rhapsody (Karaoke)',
+            channelName: 'Sing King',
+            durationSec: 354,
+            thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+          ),
+        );
+    await container.read(stageControllerProvider.notifier).setVocalCut(true);
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 0,
+      durationMs: 354000,
+      vocalCutEnabled: true,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+    final Text active = tester.widget<Text>(find.text('Is this the real life?'));
+    final Text next = tester.widget<Text>(find.text('Is this just fantasy?'));
+    expect(active.style?.fontSize, closeTo(36 * 1.30, 0.01));
+    expect(next.style?.fontSize, closeTo(24 * 1.30, 0.01));
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'toggling Phone Remote Web Server OFF/ON calls stop/start and switches Idle to Solo TV Mode',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.tap(find.text('Phone Remote'));
+    await tester.pump();
+
+    // Toggle OFF
+    await tester.tap(find.text('Phone Remote Web Server'));
+    await tester.pump();
+    expect(container.read(appSettingsProvider).remoteServerEnabled, isFalse);
+    expect(spyServer.stopCalls, equals(1));
+    expect(find.text('Remote: OFF'), findsOneWidget);
+
+    // Verify Idle shows Solo TV Mode
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Phone Remote Off'), findsOneWidget);
+    expect(find.text('Scan with your phone to queue a song'), findsNothing);
+
+    // Toggle back ON
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.tap(find.text('Phone Remote'));
+    await tester.pump();
+    await tester.tap(find.text('Phone Remote Web Server'));
+    await tester.pump();
+    expect(container.read(appSettingsProvider).remoteServerEnabled, isTrue);
+    expect(spyServer.startCalls, equals(1));
+    expect(spyServer.lastStartPort, equals(8080));
+    expect(find.text('Remote: ON'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Smart Outro Auto-Skip OFF suppresses TransitionBanner and HUD Never keeps HUD visible',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    final SettingsController settings =
+        container.read(appSettingsProvider.notifier);
+
+    await settings.setSmartOutroSkipEnabled(false);
+    await settings.setHudAutoHideSeconds(0);
+
+    final StageController stage = container.read(stageControllerProvider.notifier);
+    await stage.playNow(
+      const YoutubeTrack(
+        videoId: 'yt-1',
+        title: 'Bohemian Rhapsody (Karaoke)',
+        channelName: 'Sing King',
+        durationSec: 200,
+        thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+      ),
+    );
+    await stage.enqueue(
+      const YoutubeTrack(
+        videoId: 'yt-2',
+        title: "Don't Stop Believin' (Karaoke)",
+        channelName: 'Karafun',
+        durationSec: 200,
+        thumbnailUrl: 'https://example.invalid/thumb2.jpg',
+      ),
+    );
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 175000,
+      durationMs: 200000,
+    );
+    await tester.pump();
+
+    // Past default 3s timeout, HUD stays visible because timeout is Never.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Pause'), findsOneWidget);
+
+    // Silence detection does not trigger TransitionBanner when disabled.
+    events.add(const <String, Object?>{
+      'event': 'onSilenceDetected',
+      'dbfs': -55.0,
+      'silentDurationMs': 4000,
+      'positionMs': 185000,
+      'durationMs': 200000,
+    });
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    expect(find.byType(TransitionBanner), findsNothing);
+  });
+
+  testWidgets('Data & About clears singer history and resets settings',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    await testDb.saveSingerSongPref(
+      singerName: 'Alex',
+      videoId: 'yt-1',
+      title: 'Bohemian Rhapsody',
+      semitoneOffset: -2,
+      tempoMultiplier: 0.95,
+      vocalCutDefault: false,
+    );
+    expect(await testDb.getAllSingers(), isNotEmpty);
+
+    await container.read(appSettingsProvider.notifier).setTheme(
+          StageThemeId.neonClub,
+        );
+    await container.read(appSettingsProvider.notifier).setUiScale(1.20);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.tap(find.text('Data & About'));
+    await tester.pump();
+
+    // Clear Singer History
+    await tester.ensureVisible(find.text('Clear Singer History & Key Memory'));
+    await tester.tap(find.text('Clear Singer History & Key Memory'));
+    await tester.pump();
+    await tester.tap(find.text('Clear History'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    expect(await testDb.getAllSingers(), isEmpty);
+
+    // Reset All Settings
+    await tester.ensureVisible(find.text('Reset All Settings to Defaults'));
+    await tester.tap(find.text('Reset All Settings to Defaults'));
+    await tester.pump();
+    await tester.tap(find.text('Reset').last);
+    await tester.pump();
+    expect(container.read(appSettingsProvider), equals(AppSettings.defaults));
+
+    await tester.pump(const Duration(seconds: 3));
+  });
+}

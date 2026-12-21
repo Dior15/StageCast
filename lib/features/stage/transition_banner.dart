@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
+import '../../core/stage_theme.dart';
 import '../queue/queue_models.dart';
 
 /// Full-width smart outro countdown banner rendered inside 48x27dp overscan
@@ -17,6 +18,7 @@ class TransitionBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final QueueItem next = transition.nextTrack;
     final String bannerText =
         'UP NEXT: ${next.singerName} — ${next.title} | Key: ${formatKeyShort(next.semitoneOffset)}';
@@ -31,15 +33,15 @@ class TransitionBanner extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             child: Container(
               decoration: BoxDecoration(
-                color: kStageSurfaceElevated,
+                color: theme.stageSurfaceElevated,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: kFocusCyan, width: 2.0),
+                border: Border.all(color: theme.focusAccent, width: 2.0),
               ),
               child: IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    Container(width: 5, color: kFocusCyan),
+                    Container(width: 5, color: theme.focusAccent),
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -48,9 +50,9 @@ class TransitionBanner extends StatelessWidget {
                         ),
                         child: Row(
                           children: <Widget>[
-                            const Icon(
+                            Icon(
                               Icons.skip_next_rounded,
-                              color: kFocusCyan,
+                              color: theme.focusAccent,
                               size: 28,
                             ),
                             const SizedBox(width: 12),
@@ -59,8 +61,8 @@ class TransitionBanner extends StatelessWidget {
                                 bannerText,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: kTextPrimary,
+                                style: TextStyle(
+                                  color: theme.textPrimary,
                                   fontSize: 19,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 0.15,
@@ -74,18 +76,20 @@ class TransitionBanner extends StatelessWidget {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: kFocusSurface,
+                                color: theme.focusSurface,
                                 borderRadius: BorderRadius.circular(10),
-                                border:
-                                    Border.all(color: kFocusCyan, width: 1.5),
+                                border: Border.all(
+                                  color: theme.focusAccent,
+                                  width: 1.5,
+                                ),
                               ),
                               child: Text(
                                 '${transition.remainingSeconds}s',
-                                style: const TextStyle(
-                                  color: kFocusCyan,
+                                style: TextStyle(
+                                  color: theme.focusAccent,
                                   fontSize: 18,
                                   fontWeight: FontWeight.w800,
-                                  fontFeatures: <FontFeature>[
+                                  fontFeatures: const <FontFeature>[
                                     FontFeature.tabularFigures(),
                                   ],
                                 ),

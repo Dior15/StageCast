@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'constants.dart';
+import 'stage_theme.dart';
 
 /// Generic 10-foot D-pad focusable card with a 3dp `#00E5FF` focus ring,
 /// 1.04x focus scale transform, and border-width padding compensation so inner
@@ -75,17 +75,18 @@ class _TvFocusCardState extends State<TvFocusCard> {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final bool enabled = widget.onPressed != null;
     final Color bg = _isFocused
-        ? (widget.focusedBackgroundColor ?? kFocusSurface)
+        ? (widget.focusedBackgroundColor ?? theme.focusSurface)
         : widget.selected
-            ? kSelectedSurface
-            : (widget.backgroundColor ?? kStageSurfaceElevated);
+            ? theme.selectedSurface
+            : (widget.backgroundColor ?? theme.stageSurfaceElevated);
     final Color borderColor = _isFocused
-        ? kFocusCyan
+        ? theme.focusAccent
         : widget.selected
-            ? (widget.accentColor ?? kSelectedBorder)
-            : kHudBorder;
+            ? (widget.accentColor ?? theme.selectedBorder)
+            : theme.hudBorder;
 
     Widget content = widget.child;
     if (widget.accentColor != null) {

@@ -378,6 +378,14 @@ CREATE TABLE queue_items (
       }
     });
   }
+  /// Deletes all saved singer profiles and per-song key/tempo preferences
+  /// without modifying the database schema.
+  Future<void> clearSingerHistory() async {
+    await transaction(() async {
+      await customStatement('DELETE FROM singer_song_prefs');
+      await customStatement('DELETE FROM singers');
+    });
+  }
 }
 
 final appDatabaseProvider = Provider<AppDatabase>((Ref ref) {

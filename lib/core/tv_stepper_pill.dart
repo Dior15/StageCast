@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'constants.dart';
+import 'stage_theme.dart';
 
 /// Compact 10-foot TV stepper control that minimizes D-pad focus stops.
 ///
@@ -149,23 +149,25 @@ class _TvStepperPillState extends State<TvStepperPill> {
 
   @override
   Widget build(BuildContext context) {
-    final bool activeHighlight = _isAdjusting || (widget.directHorizontalStep && _isFocused);
+    final StageTheme theme = StageTheme.of(context);
+    final bool activeHighlight =
+        _isAdjusting || (widget.directHorizontalStep && _isFocused);
     final Color backgroundColor = _isAdjusting
-        ? const Color(0xFF103F54)
+        ? theme.adjustingSurface
         : _isFocused
-            ? kFocusSurface
+            ? theme.focusSurface
             : widget.isModified
-                ? kSelectedSurface
-                : kStageSurfaceElevated;
+                ? theme.selectedSurface
+                : theme.stageSurfaceElevated;
     final Color borderColor = _isFocused
-        ? kFocusCyan
+        ? theme.focusAccent
         : widget.isModified
-            ? kSelectedBorder
-            : kHudBorder;
+            ? theme.selectedBorder
+            : theme.hudBorder;
     final Color valueColor = activeHighlight || widget.isModified
-        ? kFocusCyan
-        : kTextPrimary;
-    final Color labelColor = _isFocused ? kTextPrimary : kTextMuted;
+        ? theme.focusAccent
+        : theme.textPrimary;
+    final Color labelColor = _isFocused ? theme.textPrimary : theme.textMuted;
     final double extra = _isFocused ? 0.0 : _borderDelta;
 
     final Widget innerRow = Row(
@@ -186,16 +188,20 @@ class _TvStepperPillState extends State<TvStepperPill> {
                   Icons.chevron_left,
                   size: 18,
                   color: widget.canDecrement
-                      ? (activeHighlight ? kFocusCyan : kTextSecondary)
-                      : kHudBorderStrong,
+                      ? (activeHighlight
+                          ? theme.focusAccent
+                          : theme.textSecondary)
+                      : theme.hudBorderStrong,
                 ),
                 if (widget.decrementLabel != null)
                   Text(
                     widget.decrementLabel!,
                     style: TextStyle(
                       color: widget.canDecrement
-                          ? (activeHighlight ? kFocusCyan : kTextMuted)
-                          : kHudBorderStrong,
+                          ? (activeHighlight
+                              ? theme.focusAccent
+                              : theme.textMuted)
+                          : theme.hudBorderStrong,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       fontFeatures: const <FontFeature>[
@@ -226,8 +232,8 @@ class _TvStepperPillState extends State<TvStepperPill> {
                     widget.icon,
                     size: 15,
                     color: activeHighlight || widget.isModified
-                        ? kFocusCyan
-                        : kTextSecondary,
+                        ? theme.focusAccent
+                        : theme.textSecondary,
                   ),
                   const SizedBox(width: 5),
                 ],
@@ -268,8 +274,10 @@ class _TvStepperPillState extends State<TvStepperPill> {
                     widget.incrementLabel!,
                     style: TextStyle(
                       color: widget.canIncrement
-                          ? (activeHighlight ? kFocusCyan : kTextMuted)
-                          : kHudBorderStrong,
+                          ? (activeHighlight
+                              ? theme.focusAccent
+                              : theme.textMuted)
+                          : theme.hudBorderStrong,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       fontFeatures: const <FontFeature>[
@@ -281,8 +289,10 @@ class _TvStepperPillState extends State<TvStepperPill> {
                   Icons.chevron_right,
                   size: 18,
                   color: widget.canIncrement
-                      ? (activeHighlight ? kFocusCyan : kTextSecondary)
-                      : kHudBorderStrong,
+                      ? (activeHighlight
+                          ? theme.focusAccent
+                          : theme.textSecondary)
+                      : theme.hudBorderStrong,
                 ),
               ],
             ),

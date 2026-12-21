@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
+import '../../core/stage_theme.dart';
 import '../../data/lyrics/lrclib_client.dart';
 
 /// Bottom-third `#B3000000` synced lyrics bar shown when Vocal Cut / "Any Song"
@@ -17,6 +18,7 @@ class LyricsOverlay extends StatefulWidget {
     required this.tempo,
     required this.hudVisible,
     this.avSyncOffsetMs = 0,
+    this.textScale = 1.0,
   });
 
   final SyncedLyrics? lyrics;
@@ -26,6 +28,7 @@ class LyricsOverlay extends StatefulWidget {
   final double tempo;
   final bool hudVisible;
   final int avSyncOffsetMs;
+  final double textScale;
 
   @override
   State<LyricsOverlay> createState() => _LyricsOverlayState();
@@ -90,18 +93,24 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final SyncedLyrics? lyrics = widget.lyrics;
+    final double scale = widget.textScale.clamp(0.75, 1.5);
     final double bottomOffset =
         widget.hudVisible ? 210.0 : kOverscanVertical;
 
     final Widget content;
     if (widget.isLoading) {
-      content = const Row(
+      content = Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.music_note_rounded, color: kLyricsActiveColor, size: 24),
-          SizedBox(width: 10),
+          Icon(
+            Icons.music_note_rounded,
+            color: theme.lyricsActiveColor,
+            size: 24,
+          ),
+          const SizedBox(width: 10),
           Flexible(
             child: Text(
               'Loading synced lyrics...',
@@ -109,8 +118,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: kLyricsNextColor,
-                fontSize: 22,
+                color: theme.lyricsNextColor,
+                fontSize: 22 * scale,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -118,12 +127,12 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         ],
       );
     } else if (lyrics == null || lyrics.lines.isEmpty) {
-      content = const Row(
+      content = Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.mic_off_rounded, color: kStatusAmber, size: 22),
-          SizedBox(width: 10),
+          Icon(Icons.mic_off_rounded, color: theme.statusAmber, size: 22),
+          const SizedBox(width: 10),
           Flexible(
             child: Text(
               'Vocal Cut ON  •  Synced lyrics unavailable',
@@ -131,8 +140,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: kLyricsNextColor,
-                fontSize: 21,
+                color: theme.lyricsNextColor,
+                fontSize: 21 * scale,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -154,9 +163,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: kLyricsActiveColor,
-              fontSize: 36,
+            style: TextStyle(
+              color: theme.lyricsActiveColor,
+              fontSize: 36 * scale,
               fontWeight: FontWeight.w800,
               height: 1.15,
               letterSpacing: 0.2,
@@ -169,9 +178,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: kLyricsNextColor,
-                fontSize: 24,
+              style: TextStyle(
+                color: theme.lyricsNextColor,
+                fontSize: 24 * scale,
                 fontWeight: FontWeight.w600,
                 height: 1.2,
               ),
@@ -190,9 +199,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             decoration: BoxDecoration(
-              color: kLyricsOverlayBg,
+              color: theme.lyricsOverlayBg,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: kHudBorder, width: 1.2),
+              border: Border.all(color: theme.hudBorder, width: 1.2),
             ),
             child: content,
           ),

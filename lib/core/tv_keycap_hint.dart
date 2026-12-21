@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'constants.dart';
+import 'stage_theme.dart';
 
 /// A single keycap-style remote shortcut hint (e.g. `[OK] HUD`).
 class TvKeycapItem {
@@ -25,6 +25,7 @@ class TvKeycapHintBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     return Wrap(
       spacing: spacing,
       runSpacing: 6,
@@ -41,14 +42,17 @@ class TvKeycapHintBar extends StatelessWidget {
                     vertical: 2.5,
                   ),
                   decoration: BoxDecoration(
-                    color: kStageSurfaceElevated,
+                    color: theme.stageSurfaceElevated,
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: kHudBorderStrong, width: 1.0),
+                    border: Border.all(
+                      color: theme.hudBorderStrong,
+                      width: 1.0,
+                    ),
                   ),
                   child: Text(
                     item.keyLabel,
-                    style: const TextStyle(
-                      color: kTextPrimary,
+                    style: TextStyle(
+                      color: theme.textPrimary,
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.3,
@@ -58,8 +62,8 @@ class TvKeycapHintBar extends StatelessWidget {
                 const SizedBox(width: 5),
                 Text(
                   item.actionLabel,
-                  style: const TextStyle(
-                    color: kTextMuted,
+                  style: TextStyle(
+                    color: theme.textMuted,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                   ),

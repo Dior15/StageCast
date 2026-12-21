@@ -5,8 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import 'core/constants.dart';
 import 'features/queue/queue_controller.dart';
+import 'features/settings/app_settings.dart';
+import 'features/settings/settings_controller.dart';
 import 'features/stage/stage_screen.dart';
 import 'server/local_remote_server.dart';
 
@@ -45,13 +46,29 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(ref.read(stageControllerProvider.notifier).hydrateFromDatabase());
-    unawaited(ref.read(localRemoteServerProvider).start());
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    await ref.read(appSettingsProvider.notifier).hydrate();
+    if (!mounted) return;
+    final AppSettings settings = ref.read(appSettingsProvider);
+    await ref
+        .read(appSettingsProvider.notifier)
+        .applyWakelock(settings.keepScreenAwake);
+    await ref.read(stageControllerProvider.notifier).applySavedSettings(settings);
+    await ref.read(stageControllerProvider.notifier).hydrateFromDatabase();
+    if (settings.remoteServerEnabled) {
+      await ref
+          .read(localRemoteServerProvider)
+          .start(port: settings.remoteServerPort);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed &&
+        ref.read(appSettingsProvider).remoteServerEnabled) {
       unawaited(ref.read(localRemoteServerProvider).refreshLanIp());
     }
   }
@@ -64,17 +81,11 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
 
   @override
   Widget build(BuildContext context) {
+    final AppSettings settings = ref.watch(appSettingsProvider);
     return MaterialApp(
       title: 'StageCast',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: kStageBackground,
-        colorScheme: const ColorScheme.dark(
-          primary: kFocusCyan,
-          secondary: kFocusCyan,
-          surface: kHudSurfaceElevated,
-        ),
-      ),
+      theme: settings.theme.toThemeData(),
       home: const StageScreen(),
     );
   }

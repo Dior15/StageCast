@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'constants.dart';
+import 'stage_theme.dart';
 
 /// Visual hierarchy variants for 10-foot TV focusable buttons.
 enum TvButtonVariant { primary, secondary, subtle, danger }
@@ -89,6 +89,7 @@ class _TvFocusButtonState extends State<TvFocusButton> {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final bool enabled = widget.onPressed != null;
     final Color? accent = widget.accentColor;
 
@@ -99,65 +100,74 @@ class _TvFocusButtonState extends State<TvFocusButton> {
     switch (widget.variant) {
       case TvButtonVariant.primary:
         if (_isFocused && enabled) {
-          backgroundColor = kFocusCyan;
-          borderColor = kFocusCyan;
-          foregroundColor = const Color(0xFF05131A);
+          backgroundColor = theme.focusAccent;
+          borderColor = theme.focusAccent;
+          foregroundColor = theme.onFocusAccent;
         } else if (widget.selected && enabled) {
-          backgroundColor = kFocusSurface;
-          borderColor = kFocusCyan;
-          foregroundColor = kFocusCyan;
+          backgroundColor = theme.focusSurface;
+          borderColor = theme.focusAccent;
+          foregroundColor = theme.focusAccent;
         } else {
-          backgroundColor = enabled ? kFocusSurface : kStageSurface;
-          borderColor = enabled ? kSelectedBorder : kHudBorder;
-          foregroundColor = enabled ? kFocusCyan : kTextMuted;
+          backgroundColor =
+              enabled ? theme.focusSurface : theme.stageSurface;
+          borderColor = enabled ? theme.selectedBorder : theme.hudBorder;
+          foregroundColor = enabled ? theme.focusAccent : theme.textMuted;
         }
       case TvButtonVariant.subtle:
         backgroundColor = _isFocused
-            ? kFocusSurface
+            ? theme.focusSurface
             : widget.selected
-                ? kSelectedSurface
-                : const Color(0x99111726);
+                ? theme.selectedSurface
+                : theme.subtleButtonSurface;
         borderColor = _isFocused
-            ? kFocusCyan
+            ? theme.focusAccent
             : widget.selected
-                ? (accent ?? kSelectedBorder)
-                : kHudBorder;
+                ? (accent ?? theme.selectedBorder)
+                : theme.hudBorder;
         foregroundColor = enabled
             ? (_isFocused
-                ? kFocusCyan
+                ? theme.focusAccent
                 : widget.selected
-                    ? (accent ?? kTextPrimary)
-                    : kTextSecondary)
-            : kTextMuted;
+                    ? (accent ?? theme.textPrimary)
+                    : theme.textSecondary)
+            : theme.textMuted;
       case TvButtonVariant.danger:
         backgroundColor = _isFocused
-            ? const Color(0xFF3A151B)
-            : const Color(0x24F85149);
-        borderColor = _isFocused ? kFocusCyan : const Color(0x88F85149);
-        foregroundColor = enabled ? kStatusRed : kTextMuted;
+            ? theme.dangerFocusedSurface
+            : theme.dangerSurface;
+        borderColor = _isFocused ? theme.focusAccent : theme.dangerBorder;
+        foregroundColor = enabled ? theme.statusRed : theme.textMuted;
       case TvButtonVariant.secondary:
         backgroundColor = _isFocused
-            ? kFocusSurface
+            ? theme.focusSurface
             : widget.selected
-                ? (accent != null ? Color.alphaBlend(accent.withAlpha(32), kStageSurfaceElevated) : kSelectedSurface)
-                : kStageSurfaceElevated;
+                ? (accent != null
+                    ? Color.alphaBlend(
+                        accent.withAlpha(32),
+                        theme.stageSurfaceElevated,
+                      )
+                    : theme.selectedSurface)
+                : theme.stageSurfaceElevated;
         borderColor = _isFocused
-            ? kFocusCyan
+            ? theme.focusAccent
             : widget.selected
-                ? (accent ?? kSelectedBorder)
-                : kHudBorder;
+                ? (accent ?? theme.selectedBorder)
+                : theme.hudBorder;
         foregroundColor = enabled
             ? (_isFocused
-                ? kFocusCyan
+                ? theme.focusAccent
                 : widget.selected
-                    ? (accent ?? kTextPrimary)
-                    : kTextPrimary)
-            : kTextMuted;
+                    ? (accent ?? theme.textPrimary)
+                    : theme.textPrimary)
+            : theme.textMuted;
     }
 
-    final Color iconColor = _isFocused && widget.variant == TvButtonVariant.primary
-        ? const Color(0xFF05131A)
-        : (enabled && accent != null && !_isFocused ? accent : foregroundColor);
+    final Color iconColor =
+        _isFocused && widget.variant == TvButtonVariant.primary
+            ? theme.onFocusAccent
+            : (enabled && accent != null && !_isFocused
+                ? accent
+                : foregroundColor);
 
     final Widget textContent = widget.subtitle == null
         ? Text(
@@ -198,8 +208,8 @@ class _TvFocusButtonState extends State<TvFocusButton> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: _isFocused && widget.variant == TvButtonVariant.primary
-                      ? const Color(0xCC05131A)
-                      : kTextMuted,
+                      ? theme.onFocusAccent.withAlpha(204)
+                      : theme.textMuted,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w500,
                 ),

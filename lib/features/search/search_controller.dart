@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/youtube/stream_extractor.dart';
 import '../queue/queue_controller.dart';
+import '../settings/settings_controller.dart';
 
 /// State for the TV YouTube search modal. `karaokeOnly` defaults to `true`.
 @immutable
@@ -50,7 +51,9 @@ class SearchController extends Notifier<SearchState> {
   int _searchGeneration = 0;
 
   @override
-  SearchState build() => const SearchState();
+  SearchState build() => SearchState(
+        karaokeOnly: ref.read(appSettingsProvider).defaultKaraokeSearch,
+      );
 
   Future<void> search(String query) async {
     final String trimmed = query.trim();
@@ -98,6 +101,11 @@ class SearchController extends Notifier<SearchState> {
         ),
       );
     }
+  }
+
+  void setKaraokeOnly(bool karaokeOnly) {
+    if (state.karaokeOnly == karaokeOnly) return;
+    state = state.copyWith(karaokeOnly: karaokeOnly);
   }
 
   Future<void> toggleKaraokeOnly() async {

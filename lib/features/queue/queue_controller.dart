@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +11,9 @@ import '../../data/lyrics/lrclib_client.dart';
 import '../../data/lyrics/youtube_captions.dart';
 import '../../data/youtube/stream_extractor.dart';
 import '../../player/karaoke_player_controller.dart';
+import '../search/search_controller.dart';
+import '../settings/app_settings.dart';
+import '../settings/settings_controller.dart';
 import 'queue_models.dart';
 
 export 'queue_models.dart';
@@ -91,6 +95,24 @@ class StageController extends Notifier<StageState> {
     }
   }
 
+  /// Applies persisted [AppSettings] values onto stage, player, and search state.
+  Future<void> applySavedSettings(AppSettings settings) async {
+    if (_disposed) return;
+    state = state.copyWith(showQrBadge: settings.showCornerQrBadge);
+    ref
+        .read(searchControllerProvider.notifier)
+        .setKaraokeOnly(settings.defaultKaraokeSearch);
+    if (settings.defaultAvSyncOffsetMs != 0) {
+      try {
+        await _player.setAvSyncOffset(settings.defaultAvSyncOffsetMs);
+      } on MissingPluginException {
+        // Ignored in headless test environments.
+      } catch (e, st) {
+        debugPrint('Failed to apply saved A/V sync offset: $e\n$st');
+      }
+    }
+  }
+
   void _onPlayerStateChanged() {
     final KaraokePlaybackState nextPlayback = _player.value;
     if (nextPlayback.status != KaraokePlaybackStatus.error &&
@@ -125,6 +147,7 @@ class StageController extends Notifier<StageState> {
     if (state.currentTrack != null &&
         !state.isResolvingStream &&
         state.queue.isNotEmpty &&
+        ref.read(appSettingsProvider).preloadNextTrackEnabled &&
         nextPlayback.durationMs > 0 &&
         nextPlayback.positionMs >=
             (nextPlayback.durationMs * kPreloadTriggerProgress).round()) {
@@ -169,6 +192,7 @@ class StageController extends Notifier<StageState> {
 
   void _onSilenceDetected(SilenceDetectedEvent event) {
     if (_disposed ||
+        !ref.read(appSettingsProvider).smartOutroSkipEnabled ||
         state.currentTrack == null ||
         state.isResolvingStream ||
         state.isRecoveringStream ||
@@ -553,8 +577,32 @@ class StageController extends Notifier<StageState> {
     await setTempo(1.0);
   }
 
+  /// Cancels any active smart outro countdown when the setting is turned off.
+  void cancelOutroIfDisabled() {
+    _cancelOutroCountdown();
+  }
+
+  /// Clears saved singers and key/tempo memory from SQLite and stage state.
+  Future<void> clearSingerHistory() async {
+    await ref.read(appDatabaseProvider).clearSingerHistory();
+    if (!_disposed) {
+      state = state.copyWith(recentFavorites: const <RecentFavorite>[]);
+    }
+  }
+
+  void setShowQrBadge(bool show) {
+    if (state.showQrBadge == show) return;
+    state = state.copyWith(showQrBadge: show);
+  }
+
   void toggleQrBadge() {
-    state = state.copyWith(showQrBadge: !state.showQrBadge);
+    final bool next = !state.showQrBadge;
+    state = state.copyWith(showQrBadge: next);
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .setShowCornerQrBadge(next, syncStage: false),
+    );
   }
 
   Future<void> setVocalCut(bool enabled) async {
@@ -571,12 +619,23 @@ class StageController extends Notifier<StageState> {
     }
   }
 
-  Future<void> setAvSyncOffset(int offsetMs) {
-    return _player.setAvSyncOffset(offsetMs);
+  Future<void> setAvSyncOffset(
+    int offsetMs, {
+    bool persistSetting = true,
+  }) async {
+    final int clamped = clampAndRoundAvSync(offsetMs);
+    await _player.setAvSyncOffset(clamped);
+    if (persistSetting) {
+      unawaited(
+        ref
+            .read(appSettingsProvider.notifier)
+            .setDefaultAvSyncOffsetMs(clamped, syncPlayer: false),
+      );
+    }
   }
 
   Future<void> stepAvSyncOffset(int deltaMs) {
-    return _player.stepAvSyncOffset(deltaMs);
+    return setAvSyncOffset(state.playback.avSyncOffsetMs + deltaMs);
   }
 
   /// Sets a 4-digit Host PIN and locks queue deletion & skip from phone remotes.

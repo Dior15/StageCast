@@ -155,7 +155,7 @@ class LocalRemoteServer {
   final StageController _stageController;
   final StageState Function() _readStageState;
   final void Function(RemoteServerInfo info)? _onInfoChanged;
-  final int _port;
+  int _port;
   final InternetAddress? _bindAddress;
   final Future<String> Function() _htmlLoader;
   final Future<String?> Function() _lanIpResolver;
@@ -166,6 +166,8 @@ class LocalRemoteServer {
   final Set<WebSocketChannel> _clients = <WebSocketChannel>{};
   String? _lastBroadcastJson;
   bool _starting = false;
+  int? _startingPort;
+  int _lifecycleToken = 0;
 
   RemoteServerInfo _currentInfo = RemoteServerInfo.stopped;
   RemoteServerInfo get currentInfo => _currentInfo;
@@ -223,9 +225,23 @@ class LocalRemoteServer {
   }
 
   /// Starts the HTTP + WebSocket server and caches `assets/web/remote.html`.
-  Future<void> start() async {
-    if (_httpServer != null || _starting) return;
+  /// When [port] differs from the currently bound port, the server restarts
+  /// cleanly on the new port.
+  Future<void> start({int? port}) async {
+    final int targetPort = port ?? _port;
+    if (targetPort != _port) {
+      if (_httpServer != null) {
+        await stop();
+      }
+      _port = targetPort;
+    }
+
+    if (_httpServer != null) return;
+    if (_starting && _startingPort == targetPort) return;
+
+    final int token = ++_lifecycleToken;
     _starting = true;
+    _startingPort = targetPort;
 
     try {
       try {
@@ -234,8 +250,10 @@ class LocalRemoteServer {
         debugPrint('Failed to load $kRemoteHtmlAssetPath: $e\n$st');
         _cachedHtml = _kFallbackRemoteHtml;
       }
+      if (token != _lifecycleToken) return;
 
       final String? lanIp = await _lanIpResolver();
+      if (token != _lifecycleToken) return;
 
       final Router router = Router()
         ..get('/', _handleRoot)
@@ -252,8 +270,16 @@ class LocalRemoteServer {
       final HttpServer server = await shelf_io.serve(
         router.call,
         _bindAddress ?? InternetAddress.anyIPv4,
-        _port,
+        targetPort,
       );
+      if (token != _lifecycleToken) {
+        try {
+          await server.close(force: true);
+        } catch (_) {
+          // Ignore errors closing a superseded bind.
+        }
+        return;
+      }
       _httpServer = server;
       _emitInfo(
         RemoteServerInfo(
@@ -264,16 +290,22 @@ class LocalRemoteServer {
         ),
       );
     } catch (e, st) {
-      debugPrint('Failed to start LocalRemoteServer on port $_port: $e\n$st');
+      if (token != _lifecycleToken) return;
+      debugPrint(
+        'Failed to start LocalRemoteServer on port $targetPort: $e\n$st',
+      );
       _emitInfo(
         RemoteServerInfo(
           isRunning: false,
-          port: _port,
-          errorMessage: 'Remote server unavailable on port $_port.',
+          port: targetPort,
+          errorMessage: 'Remote server unavailable on port $targetPort.',
         ),
       );
     } finally {
-      _starting = false;
+      if (token == _lifecycleToken) {
+        _starting = false;
+        _startingPort = null;
+      }
     }
   }
 
@@ -293,6 +325,10 @@ class LocalRemoteServer {
 
   /// Stops the server and closes all active WebSocket connections.
   Future<void> stop() async {
+    _lifecycleToken++;
+    _starting = false;
+    _startingPort = null;
+
     final List<WebSocketChannel> clients = List<WebSocketChannel>.from(_clients);
     _clients.clear();
     _lastBroadcastJson = null;
@@ -315,7 +351,12 @@ class LocalRemoteServer {
       }
     }
 
-    _emitInfo(RemoteServerInfo.stopped);
+    _emitInfo(
+      RemoteServerInfo(
+        isRunning: false,
+        port: _port,
+      ),
+    );
   }
 
   Response _handleRoot(Request request) {

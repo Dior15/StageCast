@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
+import '../../core/stage_theme.dart';
 import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
 import '../../core/tv_stepper_pill.dart';
@@ -58,12 +59,14 @@ class StageDrawer extends ConsumerStatefulWidget {
     super.key,
     required this.onClose,
     required this.onOpenSearch,
+    this.onOpenSettings,
     this.initialTab = StageDrawerTab.queue,
     this.onToast,
   });
 
   final VoidCallback onClose;
   final VoidCallback onOpenSearch;
+  final VoidCallback? onOpenSettings;
   final StageDrawerTab initialTab;
   final void Function(String message)? onToast;
 
@@ -165,80 +168,84 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     int index,
     int totalCount,
   ) async {
+    final StageTheme theme = StageTheme.of(context);
     final _QueueCardAction? action = await showDialog<_QueueCardAction>(
       context: context,
       barrierColor: const Color(0xB8000000),
       builder: (BuildContext dialogContext) {
-        return Dialog(
-          backgroundColor: kHudSurfaceElevated,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: kHudBorderStrong, width: 1.5),
-          ),
-          child: SizedBox(
-            width: 360,
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _QueueItemTile(
-                    item: item,
-                    badgeText: '#${index + 1}',
-                    badgeColor: kFocusCyan,
-                    embedded: true,
-                  ),
-                  const SizedBox(height: 16),
-                  TvFocusButton(
-                    label: 'Play Now',
-                    icon: Icons.play_arrow_rounded,
-                    variant: TvButtonVariant.primary,
-                    expand: true,
-                    autofocus: true,
-                    selected: true,
-                    onPressed: () => Navigator.of(dialogContext)
-                        .pop(_QueueCardAction.playNow),
-                  ),
-                  const SizedBox(height: 8),
-                  TvFocusButton(
-                    label: 'Move Up',
-                    icon: Icons.arrow_upward_rounded,
-                    variant: TvButtonVariant.secondary,
-                    expand: true,
-                    onPressed: index > 0
-                        ? () => Navigator.of(dialogContext)
-                            .pop(_QueueCardAction.moveUp)
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  TvFocusButton(
-                    label: 'Move Down',
-                    icon: Icons.arrow_downward_rounded,
-                    variant: TvButtonVariant.secondary,
-                    expand: true,
-                    onPressed: index < totalCount - 1
-                        ? () => Navigator.of(dialogContext)
-                            .pop(_QueueCardAction.moveDown)
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  TvFocusButton(
-                    label: 'Remove from Queue',
-                    icon: Icons.delete_outline_rounded,
-                    variant: TvButtonVariant.danger,
-                    expand: true,
-                    onPressed: () => Navigator.of(dialogContext)
-                        .pop(_QueueCardAction.remove),
-                  ),
-                  const SizedBox(height: 8),
-                  TvFocusButton(
-                    label: 'Cancel',
-                    variant: TvButtonVariant.subtle,
-                    expand: true,
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                  ),
-                ],
+        return Theme(
+          data: theme.toThemeData(),
+          child: Dialog(
+            backgroundColor: theme.hudSurfaceElevated,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
+            ),
+            child: SizedBox(
+              width: 360,
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _QueueItemTile(
+                      item: item,
+                      badgeText: '#${index + 1}',
+                      badgeColor: theme.focusAccent,
+                      embedded: true,
+                    ),
+                    const SizedBox(height: 16),
+                    TvFocusButton(
+                      label: 'Play Now',
+                      icon: Icons.play_arrow_rounded,
+                      variant: TvButtonVariant.primary,
+                      expand: true,
+                      autofocus: true,
+                      selected: true,
+                      onPressed: () => Navigator.of(dialogContext)
+                          .pop(_QueueCardAction.playNow),
+                    ),
+                    const SizedBox(height: 8),
+                    TvFocusButton(
+                      label: 'Move Up',
+                      icon: Icons.arrow_upward_rounded,
+                      variant: TvButtonVariant.secondary,
+                      expand: true,
+                      onPressed: index > 0
+                          ? () => Navigator.of(dialogContext)
+                              .pop(_QueueCardAction.moveUp)
+                          : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TvFocusButton(
+                      label: 'Move Down',
+                      icon: Icons.arrow_downward_rounded,
+                      variant: TvButtonVariant.secondary,
+                      expand: true,
+                      onPressed: index < totalCount - 1
+                          ? () => Navigator.of(dialogContext)
+                              .pop(_QueueCardAction.moveDown)
+                          : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TvFocusButton(
+                      label: 'Remove from Queue',
+                      icon: Icons.delete_outline_rounded,
+                      variant: TvButtonVariant.danger,
+                      expand: true,
+                      onPressed: () => Navigator.of(dialogContext)
+                          .pop(_QueueCardAction.remove),
+                    ),
+                    const SizedBox(height: 8),
+                    TvFocusButton(
+                      label: 'Cancel',
+                      variant: TvButtonVariant.subtle,
+                      expand: true,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -264,30 +271,34 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
   }
 
   Future<void> _openPinDialog(_PinEntryMode mode) async {
+    final StageTheme theme = StageTheme.of(context);
     await showDialog<void>(
       context: context,
       barrierColor: const Color(0xBD000000),
       builder: (BuildContext dialogContext) {
-        return _HostPinDialog(
-          mode: mode,
-          onSubmit: (String pin) {
-            final StageController controller =
-                ref.read(stageControllerProvider.notifier);
-            if (mode == _PinEntryMode.setAndLock) {
-              if (controller.enableHostLockWithPin(pin)) {
+        return Theme(
+          data: theme.toThemeData(),
+          child: _HostPinDialog(
+            mode: mode,
+            onSubmit: (String pin) {
+              final StageController controller =
+                  ref.read(stageControllerProvider.notifier);
+              if (mode == _PinEntryMode.setAndLock) {
+                if (controller.enableHostLockWithPin(pin)) {
+                  Navigator.of(dialogContext).pop();
+                  widget.onToast?.call('Host Lock ON (PIN set)');
+                  return null;
+                }
+                return 'Enter 4 digits';
+              }
+              if (controller.unlockHostWithPin(pin)) {
                 Navigator.of(dialogContext).pop();
-                widget.onToast?.call('Host Lock ON (PIN set)');
+                widget.onToast?.call('Host Lock OFF');
                 return null;
               }
-              return 'Enter 4 digits';
-            }
-            if (controller.unlockHostWithPin(pin)) {
-              Navigator.of(dialogContext).pop();
-              widget.onToast?.call('Host Lock OFF');
-              return null;
-            }
-            return 'Incorrect PIN';
-          },
+              return 'Incorrect PIN';
+            },
+          ),
         );
       },
     );
@@ -295,6 +306,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final StageState state = ref.watch(stageControllerProvider);
 
     return FocusScope(
@@ -303,9 +315,9 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
         width: kDrawerWidth,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: kHudSurfaceElevated,
+          color: theme.hudSurfaceElevated,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: kHudBorderStrong, width: 1.2),
+          border: Border.all(color: theme.hudBorderStrong, width: 1.2),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -317,29 +329,43 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(
-                    color: kFocusSurface,
+                    color: theme.focusSurface,
                     borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: kSelectedBorder, width: 1.0),
+                    border: Border.all(color: theme.selectedBorder, width: 1.0),
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.tune_rounded,
-                    color: kFocusCyan,
+                    color: theme.focusAccent,
                     size: 19,
                   ),
                 ),
                 const SizedBox(width: 10),
-                const Expanded(
+                Expanded(
                   child: Text(
                     'Stage Controls',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: kTextPrimary,
+                      color: theme.textPrimary,
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
+                if (widget.onOpenSettings != null) ...<Widget>[
+                  TvFocusButton(
+                    label: 'Settings',
+                    icon: Icons.settings_rounded,
+                    variant: TvButtonVariant.subtle,
+                    compact: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 7,
+                    ),
+                    onPressed: widget.onOpenSettings,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 TvFocusButton(
                   focusNode: _closeFocusNode,
                   label: 'Close',
@@ -385,9 +411,9 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               child: Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: kStageBackground,
+                  color: theme.stageBackground,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: kHudBorder, width: 1.0),
+                  border: Border.all(color: theme.hudBorder, width: 1.0),
                 ),
                 child: Row(
                   children: <Widget>[
@@ -456,9 +482,9 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             // Active tab body
             Expanded(
               child: switch (_activeTab) {
-                StageDrawerTab.queue => _buildQueueTab(state),
-                StageDrawerTab.keyTempo => _buildKeyTempoTab(state),
-                StageDrawerTab.audio => _buildAudioTab(state),
+                StageDrawerTab.queue => _buildQueueTab(theme, state),
+                StageDrawerTab.keyTempo => _buildKeyTempoTab(theme, state),
+                StageDrawerTab.audio => _buildAudioTab(theme, state),
               },
             ),
           ],
@@ -467,7 +493,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     );
   }
 
-  Widget _buildQueueTab(StageState state) {
+  Widget _buildQueueTab(StageTheme theme, StageState state) {
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
 
@@ -509,10 +535,10 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
         const SizedBox(height: 12),
 
         if (state.currentTrack != null) ...<Widget>[
-          const Text(
+          Text(
             'NOW PLAYING',
             style: TextStyle(
-              color: kFocusCyan,
+              color: theme.focusAccent,
               fontSize: 11,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.85,
@@ -522,7 +548,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           _QueueItemTile(
             item: state.currentTrack!,
             badgeText: 'LIVE',
-            badgeColor: kStatusGreen,
+            badgeColor: theme.statusGreen,
           ),
           const SizedBox(height: 12),
         ],
@@ -530,20 +556,20 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
-            const Text(
+            Text(
               'UP NEXT',
               style: TextStyle(
-                color: kTextMuted,
+                color: theme.textMuted,
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 0.85,
               ),
             ),
             if (state.queue.isNotEmpty)
-              const Text(
+              Text(
                 'OK for options',
                 style: TextStyle(
-                  color: kTextMuted,
+                  color: theme.textMuted,
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
                 ),
@@ -557,25 +583,25 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               ? Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: kStageBackground,
+                    color: theme.stageBackground,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: kHudBorder, width: 1.2),
+                    border: Border.all(color: theme.hudBorder, width: 1.2),
                   ),
-                  child: const Center(
+                  child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Icon(
                           Icons.queue_music_rounded,
-                          color: kTextMuted,
+                          color: theme.textMuted,
                           size: 32,
                         ),
-                        SizedBox(height: 8),
+                        const SizedBox(height: 8),
                         Text(
                           'Queue is empty.\nSelect "Add Song" to search YouTube karaoke.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: kTextMuted,
+                            color: theme.textMuted,
                             fontSize: 13,
                             height: 1.4,
                           ),
@@ -592,13 +618,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     return TvFocusCard(
                       padding: const EdgeInsets.all(10),
                       borderRadius: 12,
-                      backgroundColor: kStageBackground,
+                      backgroundColor: theme.stageBackground,
                       onPressed: () =>
                           _openQueueItemMenu(item, index, state.queue.length),
                       child: _QueueItemTile(
                         item: item,
                         badgeText: '#${index + 1}',
-                        badgeColor: kFocusCyan,
+                        badgeColor: theme.focusAccent,
                         embedded: true,
                         showTrailingMenuIcon: true,
                       ),
@@ -610,7 +636,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     );
   }
 
-  Widget _buildKeyTempoTab(StageState state) {
+  Widget _buildKeyTempoTab(StageTheme theme, StageState state) {
     final int semitones = state.playback.semitones;
     final double pitch = state.playback.pitchMultiplier;
     final double tempo = state.playback.tempo;
@@ -627,17 +653,17 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: kStageBackground,
+              color: theme.stageBackground,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: kHudBorder, width: 1.2),
+              border: Border.all(color: theme.hudBorder, width: 1.2),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const Text(
+                Text(
                   'KEY TRANSPOSITION',
                   style: TextStyle(
-                    color: kTextMuted,
+                    color: theme.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.85,
@@ -651,22 +677,22 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                   children: <Widget>[
                     Text(
                       formatSemitones(semitones),
-                      style: const TextStyle(
-                        color: kFocusCyan,
+                      style: TextStyle(
+                        color: theme.focusAccent,
                         fontSize: 30,
                         fontWeight: FontWeight.w800,
-                        fontFeatures: <FontFeature>[
+                        fontFeatures: const <FontFeature>[
                           FontFeature.tabularFigures(),
                         ],
                       ),
                     ),
                     Text(
                       '${pitch.toStringAsFixed(3)}x ratio',
-                      style: const TextStyle(
-                        color: kTextMuted,
+                      style: TextStyle(
+                        color: theme.textMuted,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        fontFeatures: <FontFeature>[
+                        fontFeatures: const <FontFeature>[
                           FontFeature.tabularFigures(),
                         ],
                       ),
@@ -703,17 +729,17 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: kStageBackground,
+              color: theme.stageBackground,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: kHudBorder, width: 1.2),
+              border: Border.all(color: theme.hudBorder, width: 1.2),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const Text(
+                Text(
                   'TEMPO SPEED',
                   style: TextStyle(
-                    color: kTextMuted,
+                    color: theme.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.85,
@@ -729,8 +755,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                       '${tempo.toStringAsFixed(2)}x',
                       style: TextStyle(
                         color: (tempo - 1.0).abs() >= 0.005
-                            ? kFocusCyan
-                            : kTextPrimary,
+                            ? theme.focusAccent
+                            : theme.textPrimary,
                         fontSize: 30,
                         fontWeight: FontWeight.w800,
                         fontFeatures: const <FontFeature>[
@@ -738,13 +764,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                         ],
                       ),
                     ),
-                    const Text(
+                    Text(
                       '0.75x – 1.25x',
                       style: TextStyle(
-                        color: kTextMuted,
+                        color: theme.textMuted,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        fontFeatures: <FontFeature>[
+                        fontFeatures: const <FontFeature>[
                           FontFeature.tabularFigures(),
                         ],
                       ),
@@ -791,17 +817,17 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             },
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Tip: Press ◄ / ► on a stepper to adjust • OK resets to default.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: kTextMuted, fontSize: 11),
+            style: TextStyle(color: theme.textMuted, fontSize: 11),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildAudioTab(StageState state) {
+  Widget _buildAudioTab(StageTheme theme, StageState state) {
     final resolved = state.resolvedStream;
     final String mode = resolved == null
         ? (state.playback.isMergedStream ? 'MERGED V+A' : 'IDLE')
@@ -823,8 +849,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           // 1. Vocal Cut ("Any Song") toggle — top priority
           TvFocusCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            backgroundColor: kStageBackground,
-            accentColor: vocalCutOn ? kStatusAmber : null,
+            backgroundColor: theme.stageBackground,
+            accentColor: vocalCutOn ? theme.statusAmber : null,
             selected: vocalCutOn,
             onPressed: () async {
               final bool next = !vocalCutOn;
@@ -840,13 +866,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                   height: 36,
                   decoration: BoxDecoration(
                     color: vocalCutOn
-                        ? const Color(0x28F59E0B)
-                        : kStageSurfaceElevated,
+                        ? theme.statusAmber.withAlpha(40)
+                        : theme.stageSurfaceElevated,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     vocalCutOn ? Icons.mic_off_rounded : Icons.mic_rounded,
-                    color: vocalCutOn ? kStatusAmber : kTextSecondary,
+                    color: vocalCutOn ? theme.statusAmber : theme.textSecondary,
                     size: 20,
                   ),
                 ),
@@ -858,8 +884,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     children: <Widget>[
                       Text(
                         'Vocal Cut ("Any Song"): ${vocalCutOn ? 'ON' : 'OFF'}',
-                        style: const TextStyle(
-                          color: kTextPrimary,
+                        style: TextStyle(
+                          color: theme.textPrimary,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
                         ),
@@ -873,8 +899,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                                 : state.lyricsAvailable
                                     ? 'Synced lyrics loaded'
                                     : 'No synced lyrics',
-                        style: const TextStyle(
-                          color: kTextMuted,
+                        style: TextStyle(
+                          color: theme.textMuted,
                           fontSize: 11.5,
                         ),
                       ),
@@ -887,17 +913,17 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           const SizedBox(height: 12),
 
           // 2. Party Soundboard
-          _buildSoundboardCard(),
+          _buildSoundboardCard(theme),
           const SizedBox(height: 12),
 
           // 3. A/V Sync Offset
-          _buildAvSyncCard(state),
+          _buildAvSyncCard(theme, state),
           const SizedBox(height: 12),
 
           // 4. Corner QR Badge toggle
           TvFocusCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            backgroundColor: kStageBackground,
+            backgroundColor: theme.stageBackground,
             selected: state.showQrBadge,
             onPressed: () {
               ref.read(stageControllerProvider.notifier).toggleQrBadge();
@@ -911,15 +937,15 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               children: <Widget>[
                 Icon(
                   Icons.qr_code_2_rounded,
-                  color: state.showQrBadge ? kFocusCyan : kTextMuted,
+                  color: state.showQrBadge ? theme.focusAccent : theme.textMuted,
                   size: 22,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Corner QR Badge: ${state.showQrBadge ? 'ON' : 'OFF'}',
-                    style: const TextStyle(
-                      color: kTextPrimary,
+                    style: TextStyle(
+                      color: theme.textPrimary,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -931,13 +957,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           const SizedBox(height: 12),
 
           // 5. Host PIN Lock
-          _buildHostPinCard(state),
+          _buildHostPinCard(theme, state),
           const SizedBox(height: 12),
 
           // 6. Collapsible Stream Diagnostics (moved to bottom)
           TvFocusCard(
             padding: const EdgeInsets.all(14),
-            backgroundColor: kStageBackground,
+            backgroundColor: theme.stageBackground,
             onPressed: () =>
                 setState(() => _diagnosticsExpanded = !_diagnosticsExpanded),
             child: Column(
@@ -945,17 +971,17 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               children: <Widget>[
                 Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.monitor_heart_outlined,
-                      color: kTextMuted,
+                      color: theme.textMuted,
                       size: 18,
                     ),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Stream Diagnostics',
                         style: TextStyle(
-                          color: kTextSecondary,
+                          color: theme.textSecondary,
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
                         ),
@@ -963,8 +989,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     ),
                     Text(
                       mode,
-                      style: const TextStyle(
-                        color: kTextMuted,
+                      style: TextStyle(
+                        color: theme.textMuted,
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -974,19 +1000,19 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                       _diagnosticsExpanded
                           ? Icons.expand_less_rounded
                           : Icons.chevron_right_rounded,
-                      color: kTextMuted,
+                      color: theme.textMuted,
                       size: 20,
                     ),
                   ],
                 ),
                 if (_diagnosticsExpanded) ...<Widget>[
                   const SizedBox(height: 10),
-                  const Divider(color: kHudBorder, height: 1),
+                  Divider(color: theme.hudBorder, height: 1),
                   const SizedBox(height: 10),
-                  const Text(
+                  Text(
                     'STREAM TELEMETRY',
                     style: TextStyle(
-                      color: kFocusCyan,
+                      color: theme.focusAccent,
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.8,
@@ -1020,16 +1046,16 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     );
   }
 
-  Widget _buildAvSyncCard(StageState state) {
+  Widget _buildAvSyncCard(StageTheme theme, StageState state) {
     final int offsetMs = state.playback.avSyncOffsetMs;
     const int totalHalfSteps = kMaxAvSyncOffsetMs ~/ kAvSyncOffsetStepMs;
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: kStageBackground,
+        color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kHudBorder, width: 1.2),
+        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1037,10 +1063,10 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              const Text(
+              Text(
                 'A/V SYNC OFFSET',
                 style: TextStyle(
-                  color: kTextMuted,
+                  color: theme.textMuted,
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 0.85,
@@ -1049,7 +1075,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               Text(
                 formatAvSyncOffset(offsetMs),
                 style: TextStyle(
-                  color: offsetMs != 0 ? kFocusCyan : kTextPrimary,
+                  color: offsetMs != 0 ? theme.focusAccent : theme.textPrimary,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                   fontFeatures: const <FontFeature>[
@@ -1060,9 +1086,9 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             ],
           ),
           const SizedBox(height: 3),
-          const Text(
+          Text(
             '+ms delays video for BT/HDMI lag • -ms advances video',
-            style: TextStyle(color: kTextMuted, fontSize: 10.5),
+            style: TextStyle(color: theme.textMuted, fontSize: 10.5),
           ),
           const SizedBox(height: 10),
           _SegmentedMeter(
@@ -1090,24 +1116,24 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     );
   }
 
-  Widget _buildHostPinCard(StageState state) {
+  Widget _buildHostPinCard(StageTheme theme, StageState state) {
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
     final bool locked = state.hostLocked;
     final Color badgeColor = locked
-        ? kStatusAmber
+        ? theme.statusAmber
         : state.hasHostPin
-            ? kStatusGreen
-            : kTextMuted;
+            ? theme.statusGreen
+            : theme.textMuted;
     final String badgeText = locked ? 'LOCKED (PIN)' : 'UNLOCKED';
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: kStageBackground,
+        color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: locked ? kStatusAmber : kHudBorder,
+          color: locked ? theme.statusAmber : theme.hudBorder,
           width: 1.2,
         ),
       ),
@@ -1122,11 +1148,11 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                 size: 17,
               ),
               const SizedBox(width: 6),
-              const Expanded(
+              Expanded(
                 child: Text(
                   'HOST PIN LOCK',
                   style: TextStyle(
-                    color: kTextMuted,
+                    color: theme.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.85,
@@ -1136,7 +1162,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: kStageSurfaceElevated,
+                  color: theme.stageSurfaceElevated,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(color: badgeColor, width: 1.0),
                 ),
@@ -1152,9 +1178,9 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             ],
           ),
           const SizedBox(height: 5),
-          const Text(
+          Text(
             'Locks guest phone Skip & Queue Delete.',
-            style: TextStyle(color: kTextMuted, fontSize: 11.5),
+            style: TextStyle(color: theme.textMuted, fontSize: 11.5),
           ),
           const SizedBox(height: 10),
           if (locked)
@@ -1213,24 +1239,24 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     );
   }
 
-  Widget _buildSoundboardCard() {
+  Widget _buildSoundboardCard(StageTheme theme) {
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: kStageBackground,
+        color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kHudBorder, width: 1.2),
+        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const Text(
+          Text(
             'PARTY SOUNDBOARD',
             style: TextStyle(
-              color: kTextMuted,
+              color: theme.textMuted,
               fontSize: 11,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.85,
@@ -1350,12 +1376,13 @@ class _HostPinDialogState extends State<_HostPinDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final bool isSet = widget.mode == _PinEntryMode.setAndLock;
     return Dialog(
-      backgroundColor: kHudSurfaceElevated,
+      backgroundColor: theme.hudSurfaceElevated,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: kHudBorderStrong, width: 1.5),
+        side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
       ),
       child: SizedBox(
         width: 340,
@@ -1368,8 +1395,8 @@ class _HostPinDialogState extends State<_HostPinDialog> {
               Text(
                 isSet ? 'Set 4-Digit Host PIN' : 'Enter Host PIN',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: kTextPrimary,
+                style: TextStyle(
+                  color: theme.textPrimary,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                 ),
@@ -1385,17 +1412,19 @@ class _HostPinDialogState extends State<_HostPinDialog> {
                     margin: const EdgeInsets.symmetric(horizontal: 6),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: kStageBackground,
+                      color: theme.stageBackground,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: filled ? kFocusCyan : kHudBorderStrong,
+                        color: filled
+                            ? theme.focusAccent
+                            : theme.hudBorderStrong,
                         width: 1.5,
                       ),
                     ),
                     child: Text(
                       filled ? '●' : '',
-                      style: const TextStyle(
-                        color: kFocusCyan,
+                      style: TextStyle(
+                        color: theme.focusAccent,
                         fontSize: 18,
                       ),
                     ),
@@ -1407,8 +1436,8 @@ class _HostPinDialogState extends State<_HostPinDialog> {
                 Text(
                   _pinError!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: kStatusRed,
+                  style: TextStyle(
+                    color: theme.statusRed,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                   ),
@@ -1500,6 +1529,7 @@ class _SegmentedMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     return Row(
       children: List<Widget>.generate(count, (int index) {
         final bool active = index == activeIndex;
@@ -1515,12 +1545,12 @@ class _SegmentedMeter extends StatelessWidget {
             margin: const EdgeInsets.symmetric(horizontal: 1.2),
             decoration: BoxDecoration(
               color: active
-                  ? kFocusCyan
+                  ? theme.focusAccent
                   : inRange
-                      ? kSelectedBorder
+                      ? theme.selectedBorder
                       : index == centerIndex
-                          ? kTextSecondary
-                          : const Color(0xFF232E44),
+                          ? theme.textSecondary
+                          : theme.meterInactiveColor,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
@@ -1547,6 +1577,7 @@ class _QueueItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     final Widget content = Row(
       children: <Widget>[
         ClipRRect(
@@ -1558,11 +1589,11 @@ class _QueueItemTile extends StatelessWidget {
               item.thumbnailUrl,
               cacheWidth: kThumbnailCacheWidth,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const ColoredBox(
-                color: Color(0xFF1E293B),
+              errorBuilder: (_, _, _) => ColoredBox(
+                color: theme.thumbnailFallbackColor,
                 child: Icon(
                   Icons.music_note_rounded,
-                  color: kTextMuted,
+                  color: theme.textMuted,
                   size: 18,
                 ),
               ),
@@ -1579,8 +1610,8 @@ class _QueueItemTile extends StatelessWidget {
                 item.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: kTextPrimary,
+                style: TextStyle(
+                  color: theme.textPrimary,
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1592,10 +1623,12 @@ class _QueueItemTile extends StatelessWidget {
                     : '${item.singerName}  •  ${formatDurationSec(item.durationSec)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: kTextMuted,
+                style: TextStyle(
+                  color: theme.textMuted,
                   fontSize: 11.5,
-                  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
                 ),
               ),
             ],
@@ -1605,7 +1638,7 @@ class _QueueItemTile extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           decoration: BoxDecoration(
-            color: kStageSurfaceElevated,
+            color: theme.stageSurfaceElevated,
             borderRadius: BorderRadius.circular(6),
             border: Border.all(color: badgeColor, width: 1.0),
           ),
@@ -1621,9 +1654,9 @@ class _QueueItemTile extends StatelessWidget {
         ),
         if (showTrailingMenuIcon) ...<Widget>[
           const SizedBox(width: 2),
-          const Icon(
+          Icon(
             Icons.more_vert_rounded,
-            color: kTextMuted,
+            color: theme.textMuted,
             size: 18,
           ),
         ],
@@ -1635,9 +1668,9 @@ class _QueueItemTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: kStageBackground,
+        color: theme.stageBackground,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kSelectedBorder, width: 1.2),
+        border: Border.all(color: theme.selectedBorder, width: 1.2),
       ),
       child: content,
     );
@@ -1655,6 +1688,7 @@ class _TelemetryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final StageTheme theme = StageTheme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -1662,18 +1696,18 @@ class _TelemetryRow extends StatelessWidget {
         children: <Widget>[
           Text(
             label,
-            style: const TextStyle(color: kTextMuted, fontSize: 12),
+            style: TextStyle(color: theme.textMuted, fontSize: 12),
           ),
           Flexible(
             child: Text(
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: kTextPrimary,
+              style: TextStyle(
+                color: theme.textPrimary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),
             ),
           ),

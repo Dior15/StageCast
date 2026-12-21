@@ -27,7 +27,7 @@ const int kMaxVideoHeight = 1080;
 const int kMaxVideoFps = 30;
 
 /// TV HUD and remote interaction timing constants.
-const Duration kHudAutoHideDuration = Duration(seconds: 5);
+const Duration kHudAutoHideDuration = Duration(seconds: 3);
 const Duration kToastDuration = Duration(milliseconds: 1400);
 const Duration kDoubleBackExitWindow = Duration(seconds: 2);
 const Duration kLongPressRightThreshold = Duration(milliseconds: 450);
@@ -38,28 +38,64 @@ const int kMaxSemitones = 6;
 const double kMinTempo = 0.75;
 const double kMaxTempo = 1.25;
 const double kTempoStep = 0.05;
+const int kMinAvSyncOffsetMs = -250;
+const int kMaxAvSyncOffsetMs = 250;
+const int kAvSyncOffsetStepMs = 25;
 
-/// Solid and alpha-blended TV color tokens (no BackdropFilter / Opacity layers).
-const Color kStageBackground = Color(0xFF0D1117);
-const Color kHudSurface = Color(0xE60D1117);
-const Color kHudSurfaceElevated = Color(0xF0161B22);
-const Color kCornerBadgeSurface = Color(0x990D1117);
-const Color kModalBackdrop = Color(0xEB0D1117);
-const Color kHudBorder = Color(0xFF30363D);
+/// Smart outro, next-track preload, and CDN retry constants.
+const double kOutroTriggerProgress = 0.80;
+const int kOutroCountdownSeconds = 5;
+const double kPreloadTriggerProgress = 0.80;
+const Duration kPreloadedStreamMaxAge = Duration(minutes: 30);
+const int kMaxCdnPlaybackRetries = 2;
+
+/// Midnight Lounge Stage color tokens (no BackdropFilter / Opacity layers).
+const Color kStageBackground = Color(0xFF080B12);
+const Color kStageSurface = Color(0xFF111726);
+const Color kStageSurfaceElevated = Color(0xFF182135);
+const Color kHudSurface = Color(0xE60B101B);
+const Color kHudSurfaceElevated = Color(0xF2121929);
+const Color kCornerBadgeSurface = Color(0xB30B101B);
+const Color kModalBackdrop = Color(0xF0080B12);
+const Color kHudBorder = Color(0x28FFFFFF);
+const Color kHudBorderStrong = Color(0x45FFFFFF);
 const Color kFocusCyan = Color(0xFF00E5FF);
-const Color kFocusSurface = Color(0xFF102A36);
-const Color kSelectedSurface = Color(0xFF163240);
-const Color kSelectedBorder = Color(0xFF00A7BD);
+const Color kFocusSurface = Color(0xFF0E3142);
+const Color kSelectedSurface = Color(0xFF143547);
+const Color kSelectedBorder = Color(0xFF00B8D4);
+const Color kStageViolet = Color(0xFF9D4EDD);
+const Color kStageMagenta = Color(0xFFF72585);
+const Color kStageAccentGlow = Color(0x2400E5FF);
+const Color kStageVioletGlow = Color(0x269D4EDD);
 const Color kStatusGreen = Color(0xFF3FB950);
-const Color kStatusAmber = Color(0xFFD29922);
+const Color kStatusAmber = Color(0xFFF59E0B);
 const Color kStatusRed = Color(0xFFF85149);
-const Color kTextPrimary = Color(0xFFF0F6FC);
-const Color kTextMuted = Color(0xFF8B949E);
+const Color kTextPrimary = Color(0xFFF3F7FF);
+const Color kTextSecondary = Color(0xFFB8C4D8);
+const Color kTextMuted = Color(0xFF8492A8);
+
+/// Synced LRCLIB lyrics overlay palette and tick cadence (no blur/Opacity).
+const Color kLyricsOverlayBg = Color(0xB3000000);
+const Color kLyricsActiveColor = Color(0xFFFFD54F);
+const Color kLyricsNextColor = Color(0xFFC5D0E0);
+const Duration kLyricsSyncInterval = Duration(milliseconds: 100);
 
 /// Formats a semitone transposition offset for TV HUD displays.
 String formatSemitones(int semitones) {
   if (semitones > 0) return '+$semitones st';
   return '$semitones st';
+}
+
+/// Formats a compact semitone offset without units (e.g. `Key: -2`).
+String formatKeyShort(int semitones) {
+  if (semitones > 0) return '+$semitones';
+  return '$semitones';
+}
+
+/// Formats a manual A/V sync offset in milliseconds (e.g. `+50 ms`, `-25 ms`).
+String formatAvSyncOffset(int offsetMs) {
+  if (offsetMs > 0) return '+$offsetMs ms';
+  return '$offsetMs ms';
 }
 
 /// Formats a duration in seconds as `MM:SS` or `H:MM:SS`.

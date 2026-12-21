@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'constants.dart';
 
-/// Generic 10-foot D-pad focusable card with a 3dp `#00E5FF` focus ring and
-/// 1.04x focus scale transform. Uses solid/alpha-blended containers only.
+/// Generic 10-foot D-pad focusable card with a 3dp `#00E5FF` focus ring,
+/// 1.04x focus scale transform, and border-width padding compensation so inner
+/// layout never shifts on focus. Uses solid/alpha-blended containers only.
 class TvFocusCard extends StatefulWidget {
   const TvFocusCard({
     super.key,
@@ -14,9 +15,10 @@ class TvFocusCard extends StatefulWidget {
     this.autofocus = false,
     this.selected = false,
     this.padding = EdgeInsets.zero,
-    this.borderRadius = 12.0,
+    this.borderRadius = 14.0,
     this.backgroundColor,
     this.focusedBackgroundColor,
+    this.accentColor,
     this.onFocusChange,
   });
 
@@ -29,6 +31,7 @@ class TvFocusCard extends StatefulWidget {
   final double borderRadius;
   final Color? backgroundColor;
   final Color? focusedBackgroundColor;
+  final Color? accentColor;
   final ValueChanged<bool>? onFocusChange;
 
   @override
@@ -36,10 +39,38 @@ class TvFocusCard extends StatefulWidget {
 }
 
 class _TvFocusCardState extends State<TvFocusCard> {
+  static const double _focusedBorderWidth = 3.0;
+  static const double _unfocusedBorderWidth = 1.5;
+  static const double _borderDelta = _focusedBorderWidth - _unfocusedBorderWidth;
+
   bool _isFocused = false;
 
   void _trigger() {
     widget.onPressed?.call();
+  }
+
+  EdgeInsetsGeometry _resolvePadding(bool focused) {
+    final EdgeInsets resolved =
+        widget.padding.resolve(Directionality.of(context));
+    final double extra = focused ? 0.0 : _borderDelta;
+    return EdgeInsets.fromLTRB(
+      resolved.left + extra,
+      resolved.top + extra,
+      resolved.right + extra,
+      resolved.bottom + extra,
+    );
+  }
+
+  void _ensureVisible() {
+    if (!mounted) return;
+    if (Scrollable.maybeOf(context) != null) {
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   @override
@@ -49,12 +80,31 @@ class _TvFocusCardState extends State<TvFocusCard> {
         ? (widget.focusedBackgroundColor ?? kFocusSurface)
         : widget.selected
             ? kSelectedSurface
-            : (widget.backgroundColor ?? kHudSurfaceElevated);
+            : (widget.backgroundColor ?? kStageSurfaceElevated);
     final Color borderColor = _isFocused
         ? kFocusCyan
         : widget.selected
-            ? kSelectedBorder
+            ? (widget.accentColor ?? kSelectedBorder)
             : kHudBorder;
+
+    Widget content = widget.child;
+    if (widget.accentColor != null) {
+      content = Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          content,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Container(
+              height: 3.0,
+              color: widget.accentColor,
+            ),
+          ),
+        ],
+      );
+    }
 
     return FocusableActionDetector(
       focusNode: widget.focusNode,
@@ -62,6 +112,9 @@ class _TvFocusCardState extends State<TvFocusCard> {
       onFocusChange: (bool focused) {
         if (_isFocused != focused) {
           setState(() => _isFocused = focused);
+        }
+        if (focused) {
+          _ensureVisible();
         }
         widget.onFocusChange?.call(focused);
       },
@@ -92,20 +145,28 @@ class _TvFocusCardState extends State<TvFocusCard> {
           duration: const Duration(milliseconds: 110),
           curve: Curves.easeOut,
           child: Container(
-            padding: widget.padding,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(widget.borderRadius),
               border: Border.all(
                 color: borderColor,
-                width: _isFocused ? 3.0 : 1.5,
+                width: _isFocused
+                    ? _focusedBorderWidth
+                    : _unfocusedBorderWidth,
               ),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(
-                (widget.borderRadius - (_isFocused ? 2.5 : 1.0)).clamp(0.0, 999),
+                (widget.borderRadius -
+                        (_isFocused
+                            ? _focusedBorderWidth
+                            : _unfocusedBorderWidth))
+                    .clamp(0.0, 999.0),
               ),
-              child: widget.child,
+              child: Padding(
+                padding: _resolvePadding(_isFocused),
+                child: content,
+              ),
             ),
           ),
         ),

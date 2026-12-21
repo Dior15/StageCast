@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:stagecast/data/db/app_database.dart';
+import 'package:stagecast/data/lyrics/lrclib_client.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
 import 'package:stagecast/player/karaoke_player_controller.dart';
@@ -13,6 +16,22 @@ import 'package:stagecast/server/local_remote_server.dart';
 import 'package:web_socket_channel/io.dart';
 
 class _RealHttpOverrides extends HttpOverrides {}
+
+class _FakeServerLyricsRepository implements LyricsRepository {
+  @override
+  Future<SyncedLyrics?> fetchSyncedLyrics({
+    required String videoId,
+    required String title,
+    String channelName = '',
+    int durationSec = 0,
+  }) async {
+    return const SyncedLyrics(
+      trackName: 'Song One',
+      artistName: 'Channel 1',
+      lines: <LyricLine>[LyricLine(timestampMs: 0, text: 'Line one')],
+    );
+  }
+}
 
 class _FakeServerExtractor implements StreamExtractorRepository {
   String? lastQuery;
@@ -66,6 +85,7 @@ void main() {
   late List<MethodCall> playerCalls;
   late StreamController<dynamic> playerEvents;
   late _FakeServerExtractor fakeExtractor;
+  late AppDatabase testDb;
   late KaraokePlayerController player;
   late ProviderContainer container;
   late LocalRemoteServer server;
@@ -107,6 +127,8 @@ void main() {
     playerCalls = <MethodCall>[];
     playerEvents = StreamController<dynamic>.broadcast();
     fakeExtractor = _FakeServerExtractor();
+    testDb = AppDatabase.forTesting(NativeDatabase.memory());
+    await testDb.upsertSinger('Alex');
     infoUpdates = <RemoteServerInfo>[];
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -125,6 +147,9 @@ void main() {
           'videoHeight': 0,
           'isMergedStream': false,
         };
+      }
+      if (call.method == 'playSfx') {
+        return true;
       }
       return null;
     });
@@ -148,6 +173,9 @@ void main() {
     container = ProviderContainer(
       overrides: <Override>[
         streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_FakeServerLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
         karaokePlayerControllerProvider.overrideWithValue(player),
       ],
     );
@@ -161,6 +189,9 @@ void main() {
       bindAddress: InternetAddress.loopbackIPv4,
       htmlLoader: () async => '<!doctype html><title>StageCast Remote Test</title>',
       lanIpResolver: () async => '127.0.0.1',
+      singersLoader: () async => (await testDb.getAllSingers())
+          .map((SingerProfile s) => s.toApiJson())
+          .toList(growable: false),
     );
     container.listen<StageState>(
       stageControllerProvider,
@@ -174,6 +205,7 @@ void main() {
     await server.stop();
     HttpOverrides.global = previousHttpOverrides;
     container.dispose();
+    await testDb.close();
     player.dispose();
     await playerEvents.close();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -228,7 +260,14 @@ void main() {
     final http.Response singersRes =
         await http.get(Uri.parse('http://127.0.0.1:$port/api/singers'));
     expect(singersRes.statusCode, equals(200));
-    expect(jsonDecode(singersRes.body), equals(<Object?>[]));
+    final List<dynamic> singersList =
+        jsonDecode(singersRes.body) as List<dynamic>;
+    expect(singersList.length, equals(1));
+    expect((singersList.single as Map<String, dynamic>)['name'], equals('Alex'));
+    expect(
+      (singersList.single as Map<String, dynamic>)['avatarColor'],
+      startsWith('#'),
+    );
   });
 
   test(
@@ -362,7 +401,7 @@ void main() {
             0.95,
       );
 
-      // 5. TOGGLE_VOCAL_CUT (Milestone 4 stub)
+      // 5. TOGGLE_VOCAL_CUT (wired to native setVocalCut + LRCLIB lyrics)
       ws.sink.add(
         jsonEncode(<String, Object?>{
           'type': 'TOGGLE_VOCAL_CUT',
@@ -371,16 +410,36 @@ void main() {
       );
       await waitForSync(
         iterator,
-        (Map<String, Object?> p) =>
-            (p['currentTrack'] as Map<String, dynamic>)['vocalCut'] == true,
+        (Map<String, Object?> p) {
+          final Map<String, dynamic> track =
+              p['currentTrack'] as Map<String, dynamic>;
+          return track['vocalCut'] == true && track['lyricsAvailable'] == true;
+        },
+      );
+      expect(
+        playerCalls.any(
+          (MethodCall c) =>
+              c.method == 'setVocalCut' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == true,
+        ),
+        isTrue,
       );
 
-      // 6. PLAY_SFX (Milestone 5 stub)
+      // 6. PLAY_SFX (wired to native SoundPool)
       ws.sink.add(
         jsonEncode(<String, Object?>{
           'type': 'PLAY_SFX',
           'payload': <String, Object?>{'sfxId': 'applause'},
         }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        playerCalls.any(
+          (MethodCall c) =>
+              c.method == 'playSfx' &&
+              (c.arguments as Map<Object?, Object?>)['sfxId'] == 'applause',
+        ),
+        isTrue,
       );
 
       // 7. PLAYER_ACTION (PLAY_PAUSE, RESTART, SEEK_REL, NEXT)
@@ -450,6 +509,118 @@ void main() {
         isTrue,
       );
       expect(playerCalls.any((MethodCall c) => c.method == 'play'), isTrue);
+    } finally {
+      await iterator.cancel();
+      await ws.sink.close();
+    }
+  });
+
+  test(
+      'hostLocked blocks guest QUEUE_REMOVE and NEXT while allowing QUEUE_ADD, DSP, and PLAY_SFX',
+      () async {
+    final int port = server.currentInfo.port;
+    final IOWebSocketChannel ws = IOWebSocketChannel.connect(
+      Uri.parse('ws://127.0.0.1:$port/ws'),
+    );
+    final StreamIterator<dynamic> iterator = StreamIterator<dynamic>(ws.stream);
+
+    try {
+      await nextStateSync(iterator);
+
+      final StageController ctrl =
+          container.read(stageControllerProvider.notifier);
+      await ctrl.playNow(
+        const YoutubeTrack(
+          videoId: 'v1',
+          title: 'Current Song',
+          channelName: 'Ch 1',
+          durationSec: 180,
+          thumbnailUrl: 'https://example.invalid/1.jpg',
+        ),
+      );
+      await ctrl.enqueue(
+        const YoutubeTrack(
+          videoId: 'v2',
+          title: 'Protected Song',
+          channelName: 'Ch 2',
+          durationSec: 180,
+          thumbnailUrl: 'https://example.invalid/2.jpg',
+        ),
+      );
+      final Map<String, Object?> beforeLock = await waitForSync(
+        iterator,
+        (Map<String, Object?> p) => (p['queue'] as List<dynamic>).length == 1,
+      );
+      final String protectedId =
+          ((beforeLock['queue'] as List<dynamic>)[0] as Map<String, dynamic>)['id']
+              as String;
+
+      // Enable Host PIN Lock -> STATE_SYNC broadcasts hostLocked: true.
+      expect(ctrl.enableHostLockWithPin('4321'), isTrue);
+      await waitForSync(
+        iterator,
+        (Map<String, Object?> p) => p['hostLocked'] == true,
+      );
+
+      // Guest attempts to remove and skip -> both blocked server-side.
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'QUEUE_REMOVE',
+          'payload': <String, Object?>{'id': protectedId},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAYER_ACTION',
+          'payload': <String, Object?>{'action': 'NEXT'},
+        }),
+      );
+      // Guest can still add songs, change pitch, and trigger SFX.
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'QUEUE_ADD',
+          'payload': <String, Object?>{
+            'videoId': 'v3',
+            'title': 'Guest Addition',
+            'channelName': 'Ch 3',
+            'durationSec': 180,
+            'thumbnailUrl': 'https://example.invalid/3.jpg',
+            'singerName': 'Taylor',
+          },
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'SET_PITCH',
+          'payload': <String, Object?>{'semitoneOffset': 2},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAY_SFX',
+          'payload': <String, Object?>{'sfxId': 'airhorn'},
+        }),
+      );
+
+      final Map<String, Object?> afterGuestOps = await waitForSync(
+        iterator,
+        (Map<String, Object?> p) =>
+            (p['queue'] as List<dynamic>).length == 2 &&
+            (p['currentTrack'] as Map<String, dynamic>)['semitoneOffset'] == 2,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        (afterGuestOps['currentTrack'] as Map<String, dynamic>)['videoId'],
+        equals('v1'),
+      );
+      expect(
+        playerCalls.any(
+          (MethodCall c) =>
+              c.method == 'playSfx' &&
+              (c.arguments as Map<Object?, Object?>)['sfxId'] == 'airhorn',
+        ),
+        isTrue,
+      );
     } finally {
       await iterator.cancel();
       await ws.sink.close();

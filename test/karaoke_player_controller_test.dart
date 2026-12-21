@@ -38,7 +38,11 @@ void main() {
           'videoWidth': 1920,
           'videoHeight': 1080,
           'isMergedStream': true,
+          'vocalCut': true,
+          'avSyncOffsetMs': 50,
           'errorMessage': null,
+          'errorCode': 2004,
+          'isRecoverableError': true,
         },
       );
 
@@ -52,7 +56,11 @@ void main() {
       expect(state.videoWidth, 1920);
       expect(state.videoHeight, 1080);
       expect(state.isMergedStream, isTrue);
+      expect(state.vocalCutEnabled, isTrue);
+      expect(state.avSyncOffsetMs, 50);
       expect(state.errorMessage, isNull);
+      expect(state.errorCode, 2004);
+      expect(state.isRecoverableError, isTrue);
     });
 
     test('fromMap falls back to idle on unknown status', () {
@@ -92,6 +100,9 @@ void main() {
             'videoHeight': 0,
             'isMergedStream': false,
           };
+        }
+        if (call.method == 'playSfx') {
+          return true;
         }
         return null;
       });
@@ -138,6 +149,7 @@ void main() {
         'autoPlay': true,
         'semitones': 0,
         'tempo': 1.0,
+        'vocalCut': false,
       });
 
       await controller.load(
@@ -146,6 +158,7 @@ void main() {
         autoPlay: false,
         semitones: 10,
         tempo: 0.2,
+        vocalCut: true,
       );
 
       expect(recordedCalls.last.arguments, <String, Object?>{
@@ -154,6 +167,7 @@ void main() {
         'autoPlay': false,
         'semitones': kMaxSemitones,
         'tempo': kMinTempo,
+        'vocalCut': true,
       });
     });
 
@@ -185,6 +199,17 @@ void main() {
       expect(controller.value.tempo, 1.2);
     });
 
+    test('setVocalCut dispatches native call and updates state', () async {
+      await controller.setVocalCut(true);
+      expect(recordedCalls.last.method, 'setVocalCut');
+      expect(recordedCalls.last.arguments, <String, Object?>{'enabled': true});
+      expect(controller.value.vocalCutEnabled, isTrue);
+
+      await controller.setVocalCut(false);
+      expect(recordedCalls.last.arguments, <String, Object?>{'enabled': false});
+      expect(controller.value.vocalCutEnabled, isFalse);
+    });
+
     test('transport methods dispatch expected channel calls', () async {
       await controller.play();
       expect(recordedCalls.last.method, 'play');
@@ -201,6 +226,89 @@ void main() {
 
       await controller.stop();
       expect(recordedCalls.last.method, 'stop');
+    });
+
+    test('load includes startPositionMs when resuming mid-stream', () async {
+      await controller.initialize();
+      await controller.load(
+        videoUrl: 'https://example.com/resumed.mp4',
+        startPositionMs: 45000,
+      );
+
+      expect(recordedCalls.last.method, 'load');
+      expect(recordedCalls.last.arguments, <String, Object?>{
+        'videoUrl': 'https://example.com/resumed.mp4',
+        'audioUrl': null,
+        'autoPlay': true,
+        'semitones': 0,
+        'tempo': 1.0,
+        'vocalCut': false,
+        'startPositionMs': 45000,
+      });
+    });
+
+    test('setAvSyncOffset clamps to [-250, 250] and updates state', () async {
+      await controller.setAvSyncOffset(400);
+      expect(recordedCalls.last.method, 'setAvSyncOffset');
+      expect(recordedCalls.last.arguments, <String, Object?>{'offsetMs': 250});
+      expect(controller.value.avSyncOffsetMs, 250);
+
+      await controller.setAvSyncOffset(-400);
+      expect(recordedCalls.last.arguments, <String, Object?>{'offsetMs': -250});
+      expect(controller.value.avSyncOffsetMs, -250);
+
+      await controller.stepAvSyncOffset(25);
+      expect(controller.value.avSyncOffsetMs, -225);
+    });
+
+    test('playSfx validates allowed IDs and invokes native channel', () async {
+      expect(await controller.playSfx('invalid_sfx'), isFalse);
+      expect(
+        recordedCalls.where((MethodCall c) => c.method == 'playSfx'),
+        isEmpty,
+      );
+
+      expect(await controller.playSfx(' Applause '), isTrue);
+      expect(recordedCalls.last.method, 'playSfx');
+      expect(
+        recordedCalls.last.arguments,
+        <String, Object?>{'sfxId': 'applause'},
+      );
+    });
+
+    test('EventChannel routes onSilenceDetected without overwriting playback state',
+        () async {
+      await controller.initialize();
+      final List<SilenceDetectedEvent> silenceEvents = <SilenceDetectedEvent>[];
+      final StreamSubscription<SilenceDetectedEvent> sub =
+          controller.onSilenceDetected.listen(silenceEvents.add);
+      addTearDown(sub.cancel);
+
+      eventController.add(const <String, Object?>{
+        'status': 'playing',
+        'isPlaying': true,
+        'positionMs': 180000,
+        'durationMs': 200000,
+        'semitones': 2,
+        'tempo': 1.05,
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      eventController.add(const <String, Object?>{
+        'event': 'onSilenceDetected',
+        'dbfs': -52.4,
+        'silentDurationMs': 4000,
+        'positionMs': 184000,
+        'durationMs': 200000,
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(silenceEvents, hasLength(1));
+      expect(silenceEvents.single.dbfs, closeTo(-52.4, 1e-6));
+      expect(silenceEvents.single.silentDurationMs, 4000);
+      expect(controller.value.status, KaraokePlaybackStatus.playing);
+      expect(controller.value.positionMs, 180000);
+      expect(controller.value.semitones, 2);
     });
 
     test('EventChannel updates controller state', () async {

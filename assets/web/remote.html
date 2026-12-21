@@ -3,24 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0D1117">
+  <meta name="theme-color" content="#080B12">
   <title>StageCast Remote</title>
   <style>
     :root {
-      --bg: #0D1117;
-      --surface: #161B22;
-      --surface-alt: #1D2430;
-      --border: #30363D;
+      --bg: #080B12;
+      --surface: #111726;
+      --surface-elevated: #182135;
+      --surface-glass: rgba(17, 23, 38, 0.94);
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.24);
       --cyan: #00E5FF;
-      --cyan-bg: #102A36;
-      --cyan-border: #00A7BD;
+      --cyan-dark: #05131A;
+      --cyan-bg: #0E3142;
+      --cyan-border: #00B8D4;
+      --violet: #9D4EDD;
+      --magenta: #F72585;
       --green: #3FB950;
-      --amber: #D29922;
+      --amber: #F59E0B;
       --red: #F85149;
-      --text: #F0F6FC;
-      --muted: #8B949E;
-      --radius: 14px;
-      --tap: 44px;
+      --text: #F3F7FF;
+      --text-secondary: #B8C4D8;
+      --muted: #8492A8;
+      --radius: 16px;
+      --tap: 48px;
+      --nav-h: 64px;
     }
 
     * {
@@ -32,6 +39,9 @@
       margin: 0;
       padding: 0;
       background: var(--bg);
+      background-image: radial-gradient(circle at 12% 0%, rgba(0, 229, 255, 0.11), transparent 46%),
+                        radial-gradient(circle at 92% 100%, rgba(157, 78, 221, 0.12), transparent 42%);
+      background-attachment: fixed;
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       font-size: 15px;
@@ -40,27 +50,28 @@
     }
 
     body {
-      padding: env(safe-area-inset-top, 0px) 12px calc(env(safe-area-inset-bottom, 0px) + 28px);
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--nav-h) + 84px);
     }
 
-    .app {
+    /* Sticky Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--surface-glass);
+      border-bottom: 1px solid var(--border);
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 14px 10px;
+    }
+
+    .topbar-inner {
       max-width: 600px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      padding-top: 10px;
+      gap: 9px;
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px;
-    }
-
-    /* Header */
-    .header {
+    .header-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -75,83 +86,140 @@
     }
 
     .brand-icon {
-      width: 38px;
-      height: 38px;
+      width: 34px;
+      height: 34px;
       border-radius: 10px;
-      background: var(--cyan-bg);
+      background: linear-gradient(135deg, #0E384A, #281845);
       border: 1.5px solid var(--cyan);
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--cyan);
-      font-weight: 800;
-      font-size: 16px;
       flex-shrink: 0;
     }
 
     .brand-title {
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 800;
-      letter-spacing: 0.2px;
+      letter-spacing: -0.2px;
       margin: 0;
-      line-height: 1.15;
+      line-height: 1.1;
     }
 
     .brand-sub {
       color: var(--muted);
-      font-size: 12px;
+      font-size: 11px;
       margin: 1px 0 0;
+      font-weight: 600;
     }
 
     .conn-pill {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 6px 10px;
+      padding: 5px 10px;
       border-radius: 999px;
       border: 1px solid var(--border);
       background: var(--bg);
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       white-space: nowrap;
       flex-shrink: 0;
     }
 
     .conn-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: var(--muted);
     }
 
-    .conn-pill.connected {
-      border-color: var(--green);
-      color: var(--green);
+    .conn-pill.connected { border-color: rgba(63, 185, 80, 0.7); color: var(--green); }
+    .conn-pill.connected .conn-dot { background: var(--green); }
+    .conn-pill.reconnecting { border-color: rgba(245, 158, 11, 0.7); color: var(--amber); }
+    .conn-pill.reconnecting .conn-dot { background: var(--amber); }
+    .conn-pill.offline { border-color: rgba(248, 81, 73, 0.7); color: var(--red); }
+    .conn-pill.offline .conn-dot { background: var(--red); }
+
+    /* Singer pill bar */
+    .singer-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px 10px 4px 6px;
     }
 
-    .conn-pill.connected .conn-dot {
-      background: var(--green);
+    .singer-bar:focus-within {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.18);
     }
 
-    .conn-pill.reconnecting {
-      border-color: var(--amber);
-      color: var(--amber);
+    .singer-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: var(--cyan-bg);
+      border: 1.5px solid var(--cyan-border);
+      color: var(--cyan);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      flex-shrink: 0;
+      text-transform: uppercase;
     }
 
-    .conn-pill.reconnecting .conn-dot {
-      background: var(--amber);
+    .singer-prefix {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      white-space: nowrap;
     }
 
-    .conn-pill.offline {
-      border-color: var(--red);
-      color: var(--red);
+    .singer-bar input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 14.5px;
+      font-weight: 700;
+      min-height: 34px;
+      padding: 0 4px;
+      outline: none;
+      box-shadow: none;
     }
 
-    .conn-pill.offline .conn-dot {
-      background: var(--red);
+    /* Main Content */
+    .app {
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 12px 12px 0;
     }
 
-    /* Labels & inputs */
+    .tab-panel {
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .tab-panel.active {
+      display: flex;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+
     .section-label {
       display: flex;
       align-items: center;
@@ -165,39 +233,22 @@
       margin-bottom: 10px;
     }
 
-    .singer-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border);
-    }
-
-    .singer-label {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
-    input[type="text"],
     input[type="search"] {
       width: 100%;
       min-height: var(--tap);
-      border-radius: 10px;
-      border: 1px solid var(--border);
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
       background: var(--bg);
       color: var(--text);
-      padding: 0 12px;
+      padding: 0 38px 0 40px;
       font-size: 15px;
       outline: none;
+      appearance: none;
     }
 
-    input[type="text"]:focus,
     input[type="search"]:focus {
       border-color: var(--cyan);
-      box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.22);
+      box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.2);
     }
 
     /* Buttons */
@@ -205,11 +256,11 @@
       font-family: inherit;
       cursor: pointer;
       color: var(--text);
-      background: var(--surface-alt);
+      background: var(--surface-elevated);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       min-height: var(--tap);
-      padding: 8px 12px;
+      padding: 8px 13px;
       font-size: 14px;
       font-weight: 700;
       display: inline-flex;
@@ -219,293 +270,151 @@
       transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
     }
 
-    button:active {
-      transform: scale(0.97);
-    }
-
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-      transform: none;
-    }
+    button:active { transform: scale(0.97); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 
     .btn-primary {
-      background: var(--cyan-bg);
+      background: var(--cyan);
       border-color: var(--cyan);
+      color: var(--cyan-dark);
+    }
+
+    .btn-soft-primary {
+      background: var(--cyan-bg);
+      border-color: var(--cyan-border);
       color: var(--cyan);
     }
 
     .btn-active {
-      background: #163240;
-      border-color: var(--cyan);
-      color: var(--cyan);
+      background: rgba(245, 158, 11, 0.18);
+      border-color: var(--amber);
+      color: var(--amber);
     }
 
     .btn-danger {
       color: var(--red);
       border-color: rgba(248, 81, 73, 0.45);
-      background: rgba(248, 81, 73, 0.08);
+      background: rgba(248, 81, 73, 0.1);
     }
 
     .btn-queued {
       color: var(--green);
       border-color: var(--green);
-      background: rgba(63, 185, 80, 0.14);
+      background: rgba(63, 185, 80, 0.16);
     }
 
-    /* Now Playing */
-    .now-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .now-title {
-      font-size: 17px;
-      font-weight: 800;
-      line-height: 1.25;
-      margin: 0;
-      overflow-wrap: anywhere;
-    }
-
-    .now-meta {
-      margin-top: 4px;
-      font-size: 13px;
-      color: var(--muted);
-    }
-
-    .status-badge {
-      padding: 4px 8px;
-      border-radius: 7px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      white-space: nowrap;
+    .svg-icon {
+      width: 18px;
+      height: 18px;
       flex-shrink: 0;
+      display: block;
     }
 
-    .status-badge.PLAYING {
-      color: var(--green);
-      border-color: var(--green);
-    }
-
-    .status-badge.BUFFERING {
-      color: var(--amber);
-      border-color: var(--amber);
-    }
-
-    .status-badge.ERROR {
-      color: var(--red);
-      border-color: var(--red);
-    }
-
-    .progress-wrap {
-      margin-top: 12px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .progress-track {
-      flex: 1;
-      height: 8px;
-      border-radius: 999px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      overflow: hidden;
-    }
-
-    .progress-fill {
-      height: 100%;
-      width: 0%;
-      background: var(--cyan);
-      transition: width 0.25s linear;
-    }
-
-    .time-text {
-      font-variant-numeric: tabular-nums;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--muted);
-      min-width: 40px;
-      text-align: center;
-    }
-
-    .transport-grid {
-      margin-top: 12px;
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 8px;
-    }
-
-    .transport-grid button {
-      padding: 8px 4px;
-      font-size: 12px;
-      flex-direction: column;
-      gap: 2px;
-      min-height: 52px;
-    }
-
-    .transport-symbol {
-      font-size: 15px;
-      line-height: 1;
-    }
-
-    /* DSP Controls */
-    .dsp-grid {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 12px;
-    }
-
-    .dsp-block {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px;
-    }
-
-    .dsp-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      margin-bottom: 8px;
-    }
-
-    .dsp-name {
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.7px;
-      color: var(--muted);
-      text-transform: uppercase;
-    }
-
-    .dsp-value {
-      font-size: 20px;
-      font-weight: 800;
-      color: var(--cyan);
-      font-variant-numeric: tabular-nums;
-    }
-
-    input[type="range"] {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 100%;
-      height: 36px;
-      background: transparent;
-      margin: 2px 0 8px;
-    }
-
-    input[type="range"]::-webkit-slider-runnable-track {
-      height: 8px;
-      border-radius: 999px;
-      background: #21262D;
-      border: 1px solid var(--border);
-    }
-
-    input[type="range"]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      appearance: none;
-      width: 26px;
-      height: 26px;
-      margin-top: -10px;
-      border-radius: 50%;
-      background: var(--cyan);
-      border: 2px solid var(--bg);
-    }
-
-    input[type="range"]::-moz-range-track {
-      height: 8px;
-      border-radius: 999px;
-      background: #21262D;
-      border: 1px solid var(--border);
-    }
-
-    input[type="range"]::-moz-range-thumb {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--cyan);
-      border: 2px solid var(--bg);
-    }
-
-    .stepper-row {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-    }
-
-    .extras-row {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-top: 12px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border);
-    }
-
-    .sfx-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
-    }
-
-    .sfx-grid button {
-      font-size: 12px;
-      padding: 8px 4px;
-    }
-
-    /* Search */
+    /* Search Tab */
     .search-form {
       display: flex;
       gap: 8px;
     }
+
+    .search-input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .search-leading-icon {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--cyan);
+      pointer-events: none;
+    }
+
+    .search-clear-btn {
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 32px;
+      height: 32px;
+      min-height: 32px;
+      padding: 0;
+      border-radius: 999px;
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-secondary);
+      display: none;
+    }
+
+    .search-clear-btn.visible { display: inline-flex; }
 
     .search-options {
       margin-top: 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 10px;
     }
 
     .karaoke-toggle {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      min-height: var(--tap);
-      padding: 6px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--cyan-border);
-      background: var(--cyan-bg);
-      color: var(--cyan);
+      min-height: 38px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--text-secondary);
       font-size: 13px;
       font-weight: 700;
       user-select: none;
+      cursor: pointer;
+    }
+
+    .karaoke-toggle.checked {
+      border-color: var(--cyan-border);
+      background: var(--cyan-bg);
+      color: var(--cyan);
     }
 
     .karaoke-toggle input {
-      width: 18px;
-      height: 18px;
+      width: 16px;
+      height: 16px;
       accent-color: var(--cyan);
       margin: 0;
     }
 
     .search-status {
       font-size: 12px;
+      font-weight: 600;
       color: var(--muted);
+    }
+
+    .chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .chip-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
     }
 
     .results-list,
     .queue-list {
-      margin-top: 12px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 9px;
     }
 
     .result-item {
@@ -513,22 +422,21 @@
       align-items: center;
       gap: 10px;
       padding: 8px;
-      border-radius: 12px;
+      border-radius: 13px;
       background: var(--bg);
       border: 1px solid var(--border);
     }
 
     .thumb-wrap {
-      width: 84px;
-      height: 48px;
-      border-radius: 8px;
+      width: 88px;
+      height: 50px;
+      border-radius: 9px;
       overflow: hidden;
-      background: #21262D;
+      background: #1B2436;
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--muted);
-      font-size: 16px;
       flex-shrink: 0;
     }
 
@@ -562,22 +470,230 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
     }
 
     .add-btn {
       flex-shrink: 0;
-      min-width: 82px;
-      padding: 8px 10px;
-      font-size: 13px;
+      min-width: 84px;
+      min-height: 40px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      border-radius: 10px;
     }
 
-    /* Queue */
+    /* Stage Tab */
+    .now-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .now-title {
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 1.22;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .now-meta {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .status-badge {
+      padding: 4px 8px;
+      border-radius: 7px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-badge.PLAYING { color: var(--green); border-color: var(--green); }
+    .status-badge.BUFFERING { color: var(--amber); border-color: var(--amber); }
+    .status-badge.ERROR { color: var(--red); border-color: var(--red); }
+
+    .host-lock-tag {
+      color: var(--amber);
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .progress-wrap {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .progress-track {
+      flex: 1;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--cyan);
+      transition: width 0.25s linear;
+    }
+
+    .time-text {
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      min-width: 40px;
+      text-align: center;
+    }
+
+    .transport-grid {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .transport-grid button {
+      padding: 8px 4px;
+      font-size: 11.5px;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 58px;
+      border-radius: 13px;
+    }
+
+    .dsp-block {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 12px;
+    }
+
+    .dsp-block + .dsp-block { margin-top: 10px; }
+
+    .dsp-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .dsp-name {
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.75px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .dsp-value {
+      font-size: 21px;
+      font-weight: 800;
+      color: var(--cyan);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 36px;
+      background: transparent;
+      margin: 2px 0 8px;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #1E293B;
+      border: 1px solid var(--border);
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 26px;
+      height: 26px;
+      margin-top: -10px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid var(--bg);
+    }
+
+    input[type="range"]::-moz-range-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #1E293B;
+      border: 1px solid var(--border);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid var(--bg);
+    }
+
+    .stepper-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .stepper-row button {
+      min-height: 42px;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .vocal-cut-btn {
+      width: 100%;
+      margin-top: 12px;
+      justify-content: center;
+      min-height: 50px;
+      font-size: 14.5px;
+    }
+
+    .sfx-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .sfx-btn {
+      min-height: 50px;
+      font-size: 13.5px;
+    }
+
+    .sfx-btn[data-sfx="applause"] { border-color: rgba(0, 229, 255, 0.4); color: var(--cyan); }
+    .sfx-btn[data-sfx="airhorn"] { border-color: rgba(247, 37, 133, 0.45); color: #FF5DA2; }
+    .sfx-btn[data-sfx="cheer"] { border-color: rgba(245, 158, 11, 0.45); color: #FBBF24; }
+    .sfx-btn[data-sfx="drumroll"] { border-color: rgba(157, 78, 221, 0.5); color: #C084FC; }
+
+    /* Queue Tab */
     .queue-item {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 8px;
-      border-radius: 12px;
+      padding: 9px;
+      border-radius: 13px;
       background: var(--bg);
       border: 1px solid var(--border);
       transition: transform 0.1s ease, border-color 0.1s ease, background 0.1s ease;
@@ -586,7 +702,7 @@
     .queue-item.dragging {
       border-color: var(--cyan);
       background: var(--cyan-bg);
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
       z-index: 20;
       position: relative;
     }
@@ -597,15 +713,13 @@
     }
 
     .drag-handle {
-      width: 36px;
-      min-height: var(--tap);
-      border-radius: 8px;
+      width: 34px;
+      min-height: 44px;
+      border-radius: 9px;
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--muted);
-      font-size: 18px;
-      font-weight: 700;
       touch-action: none;
       user-select: none;
       cursor: grab;
@@ -621,6 +735,7 @@
       min-width: 24px;
       text-align: center;
       flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
     }
 
     .queue-actions {
@@ -633,69 +748,178 @@
     .icon-btn {
       width: 36px;
       min-width: 36px;
-      min-height: var(--tap);
+      min-height: 42px;
       padding: 0;
-      font-size: 14px;
     }
 
     .empty-state {
       text-align: center;
       color: var(--muted);
-      font-size: 13px;
-      padding: 18px 12px;
-      border: 1px dashed var(--border);
-      border-radius: 10px;
+      font-size: 13.5px;
+      padding: 22px 14px;
+      border: 1px dashed var(--border-strong);
+      border-radius: 12px;
       background: var(--bg);
     }
 
+    /* Mini Now-Playing Strip */
+    .mini-player {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: calc(env(safe-area-inset-bottom, 0px) + var(--nav-h) + 8px);
+      max-width: 576px;
+      margin: 0 auto;
+      background: #141D30;
+      border: 1px solid var(--cyan-border);
+      border-radius: 14px;
+      padding: 8px 10px 8px 12px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      z-index: 45;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+
+    .mini-player.visible { display: flex; }
+
+    .mini-body {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .mini-title {
+      font-size: 13px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mini-sub {
+      font-size: 11px;
+      color: var(--cyan);
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mini-play-btn {
+      min-height: 38px;
+      width: 38px;
+      padding: 0;
+      border-radius: 10px;
+      flex-shrink: 0;
+    }
+
+    /* Fixed Bottom Tab Navigation */
+    .bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      background: #0B101B;
+      border-top: 1px solid var(--border);
+      padding: 6px 8px calc(env(safe-area-inset-bottom, 0px) + 6px);
+    }
+
+    .bottom-nav-inner {
+      max-width: 600px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .nav-btn {
+      min-height: 50px;
+      padding: 6px 4px;
+      border-radius: 12px;
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11.5px;
+      font-weight: 700;
+      position: relative;
+    }
+
+    .nav-btn.active {
+      background: var(--cyan-bg);
+      border-color: var(--cyan-border);
+      color: var(--cyan);
+    }
+
+    .nav-badge {
+      position: absolute;
+      top: 4px;
+      right: calc(50% - 22px);
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--cyan);
+      color: var(--cyan-dark);
+      font-size: 10.5px;
+      font-weight: 800;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .nav-badge.visible { display: inline-flex; }
+
+    /* Toast */
     .toast {
       position: fixed;
       left: 50%;
-      bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+      top: calc(env(safe-area-inset-top, 0px) + 14px);
       transform: translateX(-50%);
-      background: #102A36;
+      background: #0E3142;
       border: 1.5px solid var(--cyan);
       color: var(--cyan);
-      padding: 10px 16px;
+      padding: 9px 16px;
       border-radius: 999px;
       font-size: 13px;
       font-weight: 800;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.18s ease;
-      z-index: 100;
+      transition: opacity 0.16s ease;
+      z-index: 120;
       max-width: calc(100vw - 32px);
       text-align: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
     }
 
-    .toast.show {
-      opacity: 1;
-    }
+    .toast.show { opacity: 1; }
 
-    @media (max-width: 380px) {
-      .transport-grid button {
-        font-size: 11px;
-      }
-      .sfx-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-      .add-btn {
-        min-width: 72px;
-        font-size: 12px;
-      }
+    @media (max-width: 370px) {
+      .transport-grid button { font-size: 10.5px; }
+      .add-btn { min-width: 74px; font-size: 12px; }
     }
   </style>
 </head>
 <body>
-  <main class="app">
-    <!-- Header & Singer Name -->
-    <section class="card">
-      <div class="header">
+  <!-- Sticky Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="header-row">
         <div class="brand">
-          <div class="brand-icon" aria-hidden="true">SC</div>
+          <div class="brand-icon" aria-hidden="true">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+          </div>
           <div>
-            <h1 class="brand-title">StageCast Remote</h1>
-            <p class="brand-sub">Guest Karaoke Controller</p>
+            <h1 class="brand-title">StageCast</h1>
+            <p class="brand-sub">Guest Karaoke Remote</p>
           </div>
         </div>
         <div id="conn-pill" class="conn-pill reconnecting" role="status" aria-live="polite">
@@ -704,65 +928,105 @@
         </div>
       </div>
 
-      <div class="singer-row">
-        <label class="singer-label" for="singer-input">Singer</label>
+      <div class="singer-bar">
+        <div id="singer-avatar" class="singer-avatar" aria-hidden="true">G</div>
+        <label class="singer-prefix" for="singer-input">Singer</label>
         <input id="singer-input" type="text" list="singers-list" maxlength="40" placeholder="Your name (e.g. Alex)" autocomplete="off">
         <datalist id="singers-list"></datalist>
       </div>
+    </div>
+  </header>
+
+  <main class="app">
+    <!-- TAB 1: SEARCH (Default for Guests) -->
+    <section id="tab-search" class="tab-panel active" aria-label="Search Songs">
+      <div class="card">
+        <div class="section-label"><span>Find a Song</span></div>
+        <form id="search-form" class="search-form">
+          <div class="search-input-wrap">
+            <svg class="svg-icon search-leading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input id="search-input" type="search" placeholder="Artist or song title..." autocomplete="off">
+            <button type="button" id="search-clear" class="search-clear-btn" aria-label="Clear search">
+              <svg class="svg-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <button type="submit" id="search-btn" class="btn-primary">Search</button>
+        </form>
+
+        <div class="search-options">
+          <label id="karaoke-pill" class="karaoke-toggle checked" for="karaoke-toggle">
+            <input id="karaoke-toggle" type="checkbox" checked>
+            <span>Karaoke mode</span>
+          </label>
+          <span id="search-status" class="search-status">Ready</span>
+        </div>
+
+        <div id="quick-chips" class="chips-wrap">
+          <button type="button" class="chip-btn" data-query="Bohemian Rhapsody">Bohemian Rhapsody</button>
+          <button type="button" class="chip-btn" data-query="Mr Brightside">Mr. Brightside</button>
+          <button type="button" class="chip-btn" data-query="Dont Stop Believin">Don't Stop Believin'</button>
+          <button type="button" class="chip-btn" data-query="Sweet Caroline">Sweet Caroline</button>
+          <button type="button" class="chip-btn" data-query="Shallow">Shallow</button>
+          <button type="button" class="chip-btn" data-query="I Want It That Way">I Want It That Way</button>
+        </div>
+      </div>
+
+      <div id="search-results" class="results-list"></div>
     </section>
 
-    <!-- Now Playing & Transport -->
-    <section class="card">
-      <div class="section-label">
-        <span>Now Playing</span>
-        <span id="host-lock-label"></span>
-      </div>
-
-      <div class="now-header">
-        <div style="min-width:0;flex:1;">
-          <h2 id="now-title" class="now-title">Stage is idle</h2>
-          <div id="now-meta" class="now-meta">Search below to queue the first song</div>
+    <!-- TAB 2: STAGE CONTROLS -->
+    <section id="tab-stage" class="tab-panel" aria-label="Stage Controls">
+      <div class="card">
+        <div class="section-label">
+          <span>Now Playing</span>
+          <span id="host-lock-label" class="host-lock-tag"></span>
         </div>
-        <span id="status-badge" class="status-badge IDLE">IDLE</span>
-      </div>
 
-      <div class="progress-wrap">
-        <span id="time-pos" class="time-text">00:00</span>
-        <div class="progress-track">
-          <div id="progress-fill" class="progress-fill"></div>
+        <div class="now-header">
+          <div style="min-width:0;flex:1;">
+            <h2 id="now-title" class="now-title">Stage is idle</h2>
+            <div id="now-meta" class="now-meta">Search to queue the first song</div>
+          </div>
+          <span id="status-badge" class="status-badge IDLE">IDLE</span>
         </div>
-        <span id="time-dur" class="time-text">00:00</span>
+
+        <div class="progress-wrap">
+          <span id="time-pos" class="time-text">00:00</span>
+          <div class="progress-track">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+          <span id="time-dur" class="time-text">00:00</span>
+        </div>
+
+        <div class="transport-grid">
+          <button type="button" id="btn-restart" aria-label="Restart song">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <span>Restart</span>
+          </button>
+          <button type="button" id="btn-back10" aria-label="Seek back 10 seconds">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            <span>-10s</span>
+          </button>
+          <button type="button" id="btn-playpause" class="btn-primary" aria-label="Play or pause">
+            <span id="playpause-icon"></span>
+            <span id="playpause-label">Play</span>
+          </button>
+          <button type="button" id="btn-fwd10" aria-label="Seek forward 10 seconds">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>
+            <span>+10s</span>
+          </button>
+          <button type="button" id="btn-next" aria-label="Skip to next song">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+            <span>Next</span>
+          </button>
+        </div>
       </div>
 
-      <div class="transport-grid">
-        <button type="button" id="btn-restart" aria-label="Restart song">
-          <span class="transport-symbol" aria-hidden="true">&#8634;</span>
-          <span>Restart</span>
-        </button>
-        <button type="button" id="btn-back10" aria-label="Seek back 10 seconds">
-          <span class="transport-symbol" aria-hidden="true">-10s</span>
-          <span>Back</span>
-        </button>
-        <button type="button" id="btn-playpause" class="btn-primary" aria-label="Play or pause">
-          <span id="playpause-symbol" class="transport-symbol" aria-hidden="true">&#9654;</span>
-          <span id="playpause-label">Play</span>
-        </button>
-        <button type="button" id="btn-fwd10" aria-label="Seek forward 10 seconds">
-          <span class="transport-symbol" aria-hidden="true">+10s</span>
-          <span>Fwd</span>
-        </button>
-        <button type="button" id="btn-next" aria-label="Skip to next song">
-          <span class="transport-symbol" aria-hidden="true">&#9197;</span>
-          <span>Next</span>
-        </button>
-      </div>
-    </section>
+      <div class="card">
+        <div class="section-label"><span>Key &amp; Tempo</span></div>
 
-    <!-- Pitch, Tempo, Vocal Cut & SFX -->
-    <section class="card">
-      <div class="section-label"><span>Key, Tempo &amp; Stage FX</span></div>
-
-      <div class="dsp-grid">
         <div class="dsp-block">
           <div class="dsp-head">
             <span class="dsp-name">Key (Pitch)</span>
@@ -788,50 +1052,77 @@
             <button type="button" id="tempo-up">+0.05x</button>
           </div>
         </div>
+
+        <button type="button" id="btn-vocal-cut" class="vocal-cut-btn" aria-pressed="false">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+          <span id="vocal-cut-label">Vocal Cut: OFF</span>
+        </button>
       </div>
 
-      <div class="extras-row">
-        <button type="button" id="btn-vocal-cut" aria-pressed="false">Vocal Cut: OFF</button>
+      <div class="card">
+        <div class="section-label"><span>Party Soundboard</span></div>
         <div class="sfx-grid">
-          <button type="button" data-sfx="applause">Applause</button>
-          <button type="button" data-sfx="airhorn">Airhorn</button>
-          <button type="button" data-sfx="cheer">Cheer</button>
-          <button type="button" data-sfx="drumroll">Drumroll</button>
+          <button type="button" class="sfx-btn" data-sfx="applause">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+            <span>Applause</span>
+          </button>
+          <button type="button" class="sfx-btn" data-sfx="airhorn">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+            <span>Airhorn</span>
+          </button>
+          <button type="button" class="sfx-btn" data-sfx="cheer">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+            <span>Cheer</span>
+          </button>
+          <button type="button" class="sfx-btn" data-sfx="drumroll">
+            <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <span>Drumroll</span>
+          </button>
         </div>
       </div>
     </section>
 
-    <!-- YouTube Search -->
-    <section class="card">
-      <div class="section-label"><span>Search Songs</span></div>
-
-      <form id="search-form" class="search-form">
-        <input id="search-input" type="search" placeholder="Artist or song title..." autocomplete="off">
-        <button type="submit" id="search-btn" class="btn-primary">Search</button>
-      </form>
-
-      <div class="search-options">
-        <label class="karaoke-toggle" for="karaoke-toggle">
-          <input id="karaoke-toggle" type="checkbox" checked>
-          <span>Karaoke mode</span>
-        </label>
-        <span id="search-status" class="search-status">Ready</span>
-      </div>
-
-      <div id="search-results" class="results-list"></div>
-    </section>
-
-    <!-- Up Next Queue -->
-    <section class="card">
-      <div class="section-label">
-        <span id="queue-heading">Up Next Queue (0)</span>
-        <span style="font-weight:600;text-transform:none;letter-spacing:0;">Drag &#8801; or use arrows</span>
-      </div>
-      <div id="queue-list" class="queue-list">
-        <div class="empty-state">Queue is empty. Add a song above!</div>
+    <!-- TAB 3: QUEUE -->
+    <section id="tab-queue" class="tab-panel" aria-label="Up Next Queue">
+      <div class="card">
+        <div class="section-label">
+          <span id="queue-heading">Up Next Queue (0)</span>
+          <span style="font-weight:600;text-transform:none;letter-spacing:0;">Drag handle or arrows</span>
+        </div>
+        <div id="queue-list" class="queue-list">
+          <div class="empty-state">Queue is empty. Search and add a song!</div>
+        </div>
       </div>
     </section>
   </main>
+
+  <!-- Mini Now-Playing Bar (shown on Search & Queue when a track is loaded) -->
+  <div id="mini-player" class="mini-player" role="region" aria-label="Current Track">
+    <div id="mini-tap-area" class="mini-body">
+      <div id="mini-title" class="mini-title">Now Playing</div>
+      <div id="mini-sub" class="mini-sub">Tap to open stage controls</div>
+    </div>
+    <button type="button" id="mini-play-btn" class="btn-soft-primary mini-play-btn" aria-label="Play or pause"></button>
+  </div>
+
+  <!-- Fixed 3-Tab Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Primary Navigation">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-btn active" data-tab="search" aria-current="page">
+        <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span>Search</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="stage">
+        <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>
+        <span>Stage</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="queue">
+        <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>
+        <span>Queue</span>
+        <span id="queue-badge" class="nav-badge">0</span>
+      </button>
+    </div>
+  </nav>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -840,6 +1131,15 @@
       'use strict';
 
       var SINGER_KEY = 'stagecast_singer_name';
+      var PLAY_SVG = '<svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+      var PAUSE_SVG = '<svg class="svg-icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+      var GRIP_SVG = '<svg class="svg-icon" style="width:16px;height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" x2="20" y1="8" y2="8"/><line x1="4" x2="20" y1="16" y2="16"/></svg>';
+      var UP_SVG = '<svg class="svg-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
+      var DOWN_SVG = '<svg class="svg-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+      var CLOSE_SVG = '<svg class="svg-icon" style="width:15px;height:15px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      var MUSIC_SVG = '<svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+
+      var activeTab = 'search';
       var ws = null;
       var reconnectTimer = null;
       var reconnectDelayMs = 1000;
@@ -858,6 +1158,7 @@
       var els = {
         connPill: document.getElementById('conn-pill'),
         connLabel: document.getElementById('conn-label'),
+        singerAvatar: document.getElementById('singer-avatar'),
         singerInput: document.getElementById('singer-input'),
         singersList: document.getElementById('singers-list'),
         hostLockLabel: document.getElementById('host-lock-label'),
@@ -870,7 +1171,7 @@
         btnRestart: document.getElementById('btn-restart'),
         btnBack10: document.getElementById('btn-back10'),
         btnPlayPause: document.getElementById('btn-playpause'),
-        playPauseSymbol: document.getElementById('playpause-symbol'),
+        playPauseIcon: document.getElementById('playpause-icon'),
         playPauseLabel: document.getElementById('playpause-label'),
         btnFwd10: document.getElementById('btn-fwd10'),
         btnNext: document.getElementById('btn-next'),
@@ -885,16 +1186,59 @@
         tempoReset: document.getElementById('tempo-reset'),
         tempoUp: document.getElementById('tempo-up'),
         btnVocalCut: document.getElementById('btn-vocal-cut'),
+        vocalCutLabel: document.getElementById('vocal-cut-label'),
         searchForm: document.getElementById('search-form'),
         searchInput: document.getElementById('search-input'),
+        searchClear: document.getElementById('search-clear'),
         searchBtn: document.getElementById('search-btn'),
+        karaokePill: document.getElementById('karaoke-pill'),
         karaokeToggle: document.getElementById('karaoke-toggle'),
         searchStatus: document.getElementById('search-status'),
+        quickChips: document.getElementById('quick-chips'),
         searchResults: document.getElementById('search-results'),
         queueHeading: document.getElementById('queue-heading'),
         queueList: document.getElementById('queue-list'),
+        queueBadge: document.getElementById('queue-badge'),
+        miniPlayer: document.getElementById('mini-player'),
+        miniTapArea: document.getElementById('mini-tap-area'),
+        miniTitle: document.getElementById('mini-title'),
+        miniSub: document.getElementById('mini-sub'),
+        miniPlayBtn: document.getElementById('mini-play-btn'),
         toast: document.getElementById('toast')
       };
+
+      // Tab Navigation
+      var navBtns = document.querySelectorAll('.nav-btn[data-tab]');
+      function switchTab(tabName) {
+        activeTab = tabName;
+        navBtns.forEach(function (btn) {
+          var isMatch = btn.getAttribute('data-tab') === tabName;
+          btn.classList.toggle('active', isMatch);
+          if (isMatch) {
+            btn.setAttribute('aria-current', 'page');
+          } else {
+            btn.removeAttribute('aria-current');
+          }
+        });
+        document.getElementById('tab-search').classList.toggle('active', tabName === 'search');
+        document.getElementById('tab-stage').classList.toggle('active', tabName === 'stage');
+        document.getElementById('tab-queue').classList.toggle('active', tabName === 'queue');
+        updateMiniPlayer();
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+
+      navBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          switchTab(btn.getAttribute('data-tab'));
+        });
+      });
+
+      els.miniTapArea.addEventListener('click', function () {
+        switchTab('stage');
+      });
+      els.miniPlayBtn.addEventListener('click', function () {
+        sendCommand('PLAYER_ACTION', { action: 'PLAY_PAUSE' });
+      });
 
       function showToast(msg) {
         if (!msg) return;
@@ -903,7 +1247,7 @@
         if (toastTimer) clearTimeout(toastTimer);
         toastTimer = setTimeout(function () {
           els.toast.classList.remove('show');
-        }, 1700);
+        }, 1600);
       }
 
       function formatDuration(sec) {
@@ -930,6 +1274,11 @@
         return name || 'Guest';
       }
 
+      function updateSingerAvatar() {
+        var name = getSingerName();
+        els.singerAvatar.textContent = name.charAt(0).toUpperCase() || 'G';
+      }
+
       function isSafeHttpUrl(raw) {
         if (!raw || typeof raw !== 'string') return false;
         try {
@@ -945,8 +1294,10 @@
         var saved = localStorage.getItem(SINGER_KEY);
         if (saved) els.singerInput.value = saved;
       } catch (e) { /* ignore storage errors */ }
+      updateSingerAvatar();
 
       els.singerInput.addEventListener('input', function () {
+        updateSingerAvatar();
         try {
           localStorage.setItem(SINGER_KEY, els.singerInput.value.trim());
         } catch (e) { /* ignore storage errors */ }
@@ -969,7 +1320,7 @@
               els.singersList.appendChild(opt);
             });
           })
-          .catch(function () { /* stub optional */ });
+          .catch(function () { /* optional */ });
       }
 
       // WebSocket connection & auto-reconnect
@@ -993,7 +1344,7 @@
 
       function scheduleReconnect() {
         if (reconnectTimer) return;
-        setConnectionState('reconnecting', 'Reconnecting...');
+        setConnectionState('reconnecting', 'Reconnecting');
         var delay = reconnectDelayMs;
         reconnectDelayMs = Math.min(maxReconnectDelayMs, reconnectDelayMs * 2);
         reconnectTimer = setTimeout(function () {
@@ -1049,10 +1400,7 @@
 
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) {
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
-          }
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
           reconnectDelayMs = 1000;
           connectWebSocket();
         }
@@ -1060,10 +1408,7 @@
 
       window.addEventListener('online', function () {
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
-          }
+          if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
           reconnectDelayMs = 1000;
           connectWebSocket();
         }
@@ -1089,6 +1434,18 @@
         els.progressFill.style.width = pct.toFixed(1) + '%';
       }
 
+      function updateMiniPlayer() {
+        var track = state.currentTrack;
+        var showMini = Boolean(track) && activeTab !== 'stage';
+        els.miniPlayer.classList.toggle('visible', showMini);
+        if (!track) return;
+        els.miniTitle.textContent = track.title || 'Untitled';
+        var singer = track.singerName || 'Guest';
+        var st = Number(track.semitoneOffset) || 0;
+        els.miniSub.textContent = (st !== 0 ? (singer + ' \u2022 Key ' + formatSemitones(st)) : singer) + ' \u2022 Tap for controls';
+        els.miniPlayBtn.innerHTML = state.status === 'PLAYING' ? PAUSE_SVG : PLAY_SVG;
+      }
+
       function renderState() {
         var track = state.currentTrack;
         var status = state.status;
@@ -1096,17 +1453,19 @@
         els.statusBadge.textContent = status;
         els.statusBadge.className = 'status-badge ' + status;
         els.hostLockLabel.textContent = state.hostLocked ? 'Host Lock ON' : '';
+        els.btnNext.disabled = state.hostLocked;
+        els.btnNext.title = state.hostLocked ? 'Locked by host' : 'Skip to next song';
 
         if (track) {
           els.nowTitle.textContent = track.title || 'Untitled';
           els.nowMeta.textContent = 'Singer: ' + (track.singerName || 'Guest');
         } else {
           els.nowTitle.textContent = 'Stage is idle';
-          els.nowMeta.textContent = 'Search below to queue the first song';
+          els.nowMeta.textContent = 'Search to queue the first song';
         }
 
         var isPlaying = status === 'PLAYING';
-        els.playPauseSymbol.textContent = isPlaying ? '\u23F8' : '\u25B6';
+        els.playPauseIcon.innerHTML = isPlaying ? PAUSE_SVG : PLAY_SVG;
         els.playPauseLabel.textContent = isPlaying ? 'Pause' : 'Play';
 
         renderProgress();
@@ -1120,10 +1479,15 @@
         els.tempoValue.textContent = tempo.toFixed(2) + 'x';
         els.tempoSlider.value = tempo.toFixed(2);
 
-        els.btnVocalCut.textContent = 'Vocal Cut: ' + (vocalCut ? 'ON' : 'OFF');
+        els.vocalCutLabel.textContent = 'Vocal Cut: ' + (vocalCut ? 'ON' : 'OFF');
         els.btnVocalCut.setAttribute('aria-pressed', vocalCut ? 'true' : 'false');
         els.btnVocalCut.classList.toggle('btn-active', vocalCut);
 
+        var qLen = state.queue.length;
+        els.queueBadge.textContent = String(qLen);
+        els.queueBadge.classList.toggle('visible', qLen > 0);
+
+        updateMiniPlayer();
         renderQueue();
       }
 
@@ -1149,6 +1513,10 @@
         sendCommand('PLAYER_ACTION', { action: 'SEEK_REL', deltaSec: 10 });
       });
       els.btnNext.addEventListener('click', function () {
+        if (state.hostLocked) {
+          showToast('Host Lock is ON');
+          return;
+        }
         sendCommand('PLAYER_ACTION', { action: 'NEXT' });
       });
 
@@ -1159,22 +1527,13 @@
         els.pitchSlider.value = String(clamped);
         sendCommand('SET_PITCH', { semitoneOffset: clamped });
       }
-
       els.pitchSlider.addEventListener('input', function () {
         els.pitchValue.textContent = formatSemitones(Number(els.pitchSlider.value));
       });
-      els.pitchSlider.addEventListener('change', function () {
-        sendPitch(Number(els.pitchSlider.value));
-      });
-      els.pitchDown.addEventListener('click', function () {
-        sendPitch(Number(els.pitchSlider.value) - 1);
-      });
-      els.pitchReset.addEventListener('click', function () {
-        sendPitch(0);
-      });
-      els.pitchUp.addEventListener('click', function () {
-        sendPitch(Number(els.pitchSlider.value) + 1);
-      });
+      els.pitchSlider.addEventListener('change', function () { sendPitch(Number(els.pitchSlider.value)); });
+      els.pitchDown.addEventListener('click', function () { sendPitch(Number(els.pitchSlider.value) - 1); });
+      els.pitchReset.addEventListener('click', function () { sendPitch(0); });
+      els.pitchUp.addEventListener('click', function () { sendPitch(Number(els.pitchSlider.value) + 1); });
 
       // Tempo handlers
       function sendTempo(val) {
@@ -1183,24 +1542,15 @@
         els.tempoSlider.value = clamped.toFixed(2);
         sendCommand('SET_TEMPO', { tempoMultiplier: clamped });
       }
-
       els.tempoSlider.addEventListener('input', function () {
         els.tempoValue.textContent = Number(els.tempoSlider.value).toFixed(2) + 'x';
       });
-      els.tempoSlider.addEventListener('change', function () {
-        sendTempo(Number(els.tempoSlider.value));
-      });
-      els.tempoDown.addEventListener('click', function () {
-        sendTempo(Number(els.tempoSlider.value) - 0.05);
-      });
-      els.tempoReset.addEventListener('click', function () {
-        sendTempo(1.0);
-      });
-      els.tempoUp.addEventListener('click', function () {
-        sendTempo(Number(els.tempoSlider.value) + 0.05);
-      });
+      els.tempoSlider.addEventListener('change', function () { sendTempo(Number(els.tempoSlider.value)); });
+      els.tempoDown.addEventListener('click', function () { sendTempo(Number(els.tempoSlider.value) - 0.05); });
+      els.tempoReset.addEventListener('click', function () { sendTempo(1.0); });
+      els.tempoUp.addEventListener('click', function () { sendTempo(Number(els.tempoSlider.value) + 0.05); });
 
-      // Vocal Cut stub toggle
+      // Vocal Cut toggle
       els.btnVocalCut.addEventListener('click', function () {
         var current = els.btnVocalCut.getAttribute('aria-pressed') === 'true';
         var next = !current;
@@ -1209,8 +1559,7 @@
       });
 
       // SFX buttons
-      var sfxButtons = document.querySelectorAll('[data-sfx]');
-      sfxButtons.forEach(function (btn) {
+      document.querySelectorAll('[data-sfx]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           var sfxId = btn.getAttribute('data-sfx');
           if (sfxId && sendCommand('PLAY_SFX', { sfxId: sfxId })) {
@@ -1222,23 +1571,39 @@
       // Search
       var searchRequestId = 0;
 
-      els.searchForm.addEventListener('submit', function (e) {
-        e.preventDefault();
-        var query = (els.searchInput.value || '').trim();
-        if (!query) {
+      els.karaokeToggle.addEventListener('change', function () {
+        els.karaokePill.classList.toggle('checked', els.karaokeToggle.checked);
+      });
+
+      els.searchInput.addEventListener('input', function () {
+        els.searchClear.classList.toggle('visible', els.searchInput.value.length > 0);
+      });
+
+      els.searchClear.addEventListener('click', function () {
+        els.searchInput.value = '';
+        els.searchClear.classList.remove('visible');
+        els.searchResults.textContent = '';
+        els.quickChips.style.display = 'flex';
+        els.searchStatus.textContent = 'Ready';
+        els.searchInput.focus();
+      });
+
+      function runSearch(query) {
+        var q = (query || '').trim();
+        if (!q) {
           els.searchStatus.textContent = 'Enter a song or artist';
           return;
         }
+        els.searchInput.value = q;
+        els.searchClear.classList.add('visible');
         var karaoke = els.karaokeToggle.checked ? 'true' : 'false';
         var reqId = ++searchRequestId;
         els.searchBtn.disabled = true;
         els.searchStatus.textContent = 'Searching...';
 
-        fetch('/api/search?q=' + encodeURIComponent(query) + '&karaoke=' + karaoke)
+        fetch('/api/search?q=' + encodeURIComponent(q) + '&karaoke=' + karaoke)
           .then(function (res) {
-            return res.json().then(function (body) {
-              return { ok: res.ok, body: body };
-            });
+            return res.json().then(function (body) { return { ok: res.ok, body: body }; });
           })
           .then(function (result) {
             if (reqId !== searchRequestId) return;
@@ -1261,17 +1626,30 @@
               els.searchBtn.disabled = false;
             }
           });
+      }
+
+      els.searchForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        runSearch(els.searchInput.value);
+      });
+
+      document.querySelectorAll('.chip-btn[data-query]').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          runSearch(chip.getAttribute('data-query'));
+        });
       });
 
       function renderSearchResults(items) {
         els.searchResults.textContent = '';
         if (!items.length) {
+          els.quickChips.style.display = 'flex';
           var empty = document.createElement('div');
           empty.className = 'empty-state';
           empty.textContent = 'No tracks found.';
           els.searchResults.appendChild(empty);
           return;
         }
+        els.quickChips.style.display = 'none';
 
         items.forEach(function (track) {
           var row = document.createElement('div');
@@ -1284,12 +1662,10 @@
             img.src = track.thumbnailUrl;
             img.alt = '';
             img.loading = 'lazy';
-            img.addEventListener('error', function () {
-              thumbWrap.textContent = '\u266A';
-            });
+            img.addEventListener('error', function () { thumbWrap.innerHTML = MUSIC_SVG; });
             thumbWrap.appendChild(img);
           } else {
-            thumbWrap.textContent = '\u266A';
+            thumbWrap.innerHTML = MUSIC_SVG;
           }
 
           var body = document.createElement('div');
@@ -1310,7 +1686,7 @@
 
           var addBtn = document.createElement('button');
           addBtn.type = 'button';
-          addBtn.className = 'btn-primary add-btn';
+          addBtn.className = 'btn-soft-primary add-btn';
           addBtn.textContent = '+ Queue';
           addBtn.addEventListener('click', function () {
             var sent = sendCommand('QUEUE_ADD', {
@@ -1323,13 +1699,14 @@
             });
             if (sent) {
               addBtn.textContent = 'Queued!';
-              addBtn.classList.remove('btn-primary');
+              addBtn.classList.remove('btn-soft-primary');
               addBtn.classList.add('btn-queued');
               showToast('Queued for ' + getSingerName());
+              setTimeout(loadSingers, 500);
               setTimeout(function () {
                 addBtn.textContent = '+ Queue';
                 addBtn.classList.remove('btn-queued');
-                addBtn.classList.add('btn-primary');
+                addBtn.classList.add('btn-soft-primary');
               }, 1400);
             }
           });
@@ -1386,8 +1763,9 @@
           dragState = null;
           info.row.style.transform = '';
           info.row.classList.remove('dragging');
-          var rows = els.queueList.querySelectorAll('.queue-item');
-          rows.forEach(function (r) { r.classList.remove('drop-target'); });
+          els.queueList.querySelectorAll('.queue-item').forEach(function (r) {
+            r.classList.remove('drop-target');
+          });
           if (info.targetIndex !== info.fromIndex) {
             sendCommand('QUEUE_REORDER', {
               fromIndex: info.fromIndex,
@@ -1408,7 +1786,7 @@
         if (!queue.length) {
           var empty = document.createElement('div');
           empty.className = 'empty-state';
-          empty.textContent = 'Queue is empty. Add a song above!';
+          empty.textContent = 'Queue is empty. Search and add a song!';
           els.queueList.appendChild(empty);
           return;
         }
@@ -1421,7 +1799,7 @@
           var handle = document.createElement('div');
           handle.className = 'drag-handle';
           handle.setAttribute('aria-label', 'Drag to reorder');
-          handle.textContent = '\u2261';
+          handle.innerHTML = GRIP_SVG;
           attachDragHandle(handle, row, index);
 
           var idxBadge = document.createElement('div');
@@ -1451,7 +1829,7 @@
           upBtn.type = 'button';
           upBtn.className = 'icon-btn';
           upBtn.setAttribute('aria-label', 'Move up');
-          upBtn.textContent = '\u2191';
+          upBtn.innerHTML = UP_SVG;
           upBtn.disabled = index === 0;
           upBtn.addEventListener('click', function () {
             sendCommand('QUEUE_REORDER', { fromIndex: index, toIndex: index - 1 });
@@ -1461,7 +1839,7 @@
           downBtn.type = 'button';
           downBtn.className = 'icon-btn';
           downBtn.setAttribute('aria-label', 'Move down');
-          downBtn.textContent = '\u2193';
+          downBtn.innerHTML = DOWN_SVG;
           downBtn.disabled = index === queue.length - 1;
           downBtn.addEventListener('click', function () {
             sendCommand('QUEUE_REORDER', { fromIndex: index, toIndex: index + 1 });
@@ -1471,8 +1849,14 @@
           delBtn.type = 'button';
           delBtn.className = 'icon-btn btn-danger';
           delBtn.setAttribute('aria-label', 'Remove from queue');
-          delBtn.textContent = '\u2715';
+          delBtn.innerHTML = CLOSE_SVG;
+          delBtn.disabled = state.hostLocked;
+          delBtn.title = state.hostLocked ? 'Locked by host' : 'Remove from queue';
           delBtn.addEventListener('click', function () {
+            if (state.hostLocked) {
+              showToast('Host Lock is ON');
+              return;
+            }
             sendCommand('QUEUE_REMOVE', { id: item.id });
           });
 
@@ -1487,6 +1871,10 @@
           els.queueList.appendChild(row);
         });
       }
+
+      // Initialize initial play/pause icon
+      els.playPauseIcon.innerHTML = PLAY_SVG;
+      els.miniPlayBtn.innerHTML = PLAY_SVG;
 
       loadSingers();
       connectWebSocket();

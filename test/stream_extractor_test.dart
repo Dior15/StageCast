@@ -513,4 +513,103 @@ void main() {
       );
     });
   });
+
+  group('RetryingStreamExtractor', () {
+    test('retries transient extraction failures once and succeeds', () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(<Object>[
+        const StreamExtractionException('Connection timed out. Please try again.'),
+        _resolvedFor('vid-ok'),
+      ]);
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      final ResolvedStream stream = await retrying.resolveStreams('vid-ok');
+      expect(inner.resolveCalls, equals(2));
+      expect(stream.videoId, equals('vid-ok'));
+    });
+
+    test('does not retry permanent errors', () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(<Object>[
+        const StreamExtractionException('This video is private.'),
+      ]);
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      await expectLater(
+        () => retrying.resolveStreams('vid-priv'),
+        throwsA(
+          isA<StreamExtractionException>().having(
+            (StreamExtractionException e) => e.message,
+            'message',
+            equals('This video is private.'),
+          ),
+        ),
+      );
+      expect(inner.resolveCalls, equals(1));
+    });
+
+    test('normalizes unexpected errors into TV-friendly StreamExtractionException',
+        () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(<Object>[
+        ArgumentError('No host specified in URI'),
+        ArgumentError('No host specified in URI'),
+      ]);
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      await expectLater(
+        () => retrying.resolveStreams('vid-bad'),
+        throwsA(
+          isA<StreamExtractionException>().having(
+            (StreamExtractionException e) => e.message,
+            'message',
+            equals('Could not load this song. Please try again.'),
+          ),
+        ),
+      );
+      expect(inner.resolveCalls, equals(2));
+    });
+  });
+}
+
+ResolvedStream _resolvedFor(String videoId) => ResolvedStream(
+      videoId: videoId,
+      videoUrl: 'https://cdn/$videoId/video.mp4',
+      audioUrl: 'https://cdn/$videoId/audio.opus',
+      videoWidth: 1920,
+      videoHeight: 1080,
+      fps: 30,
+      videoCodec: 'avc1.640028',
+      audioCodec: 'opus',
+      audioBitrateBps: 160000,
+      isMerged: true,
+      extractedAt: DateTime.utc(2026, 12, 21),
+    );
+
+class _ScriptedExtractor implements StreamExtractorRepository {
+  _ScriptedExtractor(this.outcomes);
+
+  final List<Object> outcomes;
+  int resolveCalls = 0;
+
+  @override
+  Future<List<YoutubeTrack>> search(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+  }) async =>
+      const <YoutubeTrack>[];
+
+  @override
+  Future<ResolvedStream> resolveStreams(String videoId) async {
+    final Object outcome = outcomes[resolveCalls++];
+    if (outcome is ResolvedStream) return outcome;
+    throw outcome;
+  }
 }

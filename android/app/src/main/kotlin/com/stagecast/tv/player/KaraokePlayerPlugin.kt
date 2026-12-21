@@ -17,10 +17,16 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
+import java.util.ArrayList
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -49,10 +55,15 @@ class KaraokePlayerPlugin private constructor(
 
         private const val TARGET_BUFFER_BYTES = 32 * 1024 * 1024 // 32 MB cap for 2 GB dongles
         private const val POSITION_TICK_MS = 200L
+        private const val LYRICS_POSITION_TICK_MS = 100L
         private const val MIN_SEMITONES = -6
         private const val MAX_SEMITONES = 6
         private const val MIN_TEMPO = 0.75f
         private const val MAX_TEMPO = 1.25f
+        private const val MIN_AV_SYNC_OFFSET_MS = -250
+        private const val MAX_AV_SYNC_OFFSET_MS = 250
+        private const val MIN_OUTRO_TRACK_DURATION_MS = 15_000L
+        private const val OUTRO_START_RATIO = 0.80
 
         fun pitchForSemitones(semitones: Int): Float {
             return 2.0.pow(semitones / 12.0).toFloat()
@@ -72,6 +83,14 @@ class KaraokePlayerPlugin private constructor(
 
     private var player: ExoPlayer? = null
     private var activeSurfaceView: KaraokeSurfaceView? = null
+    private val soundboardPlayer = SoundboardPlayer(context)
+    private val vocalRemoverProcessor = VocalRemoverAudioProcessor()
+    private val silenceMonitorProcessor = SilenceMonitorAudioProcessor { dbfs, silentDurationMs ->
+        mainHandler.post { handleSilenceDetected(dbfs, silentDurationMs) }
+    }
+
+    @Volatile
+    private var currentAvSyncOffsetMs: Int = 0
 
     private var currentSemitones: Int = 0
     private var currentTempo: Float = 1.0f
@@ -80,6 +99,8 @@ class KaraokePlayerPlugin private constructor(
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var lastErrorMessage: String? = null
+    private var lastErrorCode: Int? = null
+    private var lastErrorRecoverable: Boolean = false
     private var isTicking: Boolean = false
 
     private val dataSourceFactory: DefaultHttpDataSource.Factory by lazy {
@@ -93,13 +114,18 @@ class KaraokePlayerPlugin private constructor(
         ProgressiveMediaSource.Factory(dataSourceFactory)
     }
 
+    private fun currentTickIntervalMs(): Long {
+        return if (vocalRemoverProcessor.vocalCutEnabled) LYRICS_POSITION_TICK_MS else POSITION_TICK_MS
+    }
+
     private val positionTickRunnable = object : Runnable {
         override fun run() {
             if (!isTicking) return
+            updateSilenceMonitoringState()
             emitState()
             val p = player
             if (p != null && (p.isPlaying || p.playbackState == Player.STATE_BUFFERING)) {
-                mainHandler.postDelayed(this, POSITION_TICK_MS)
+                mainHandler.postDelayed(this, currentTickIntervalMs())
             } else {
                 isTicking = false
             }
@@ -121,20 +147,75 @@ class KaraokePlayerPlugin private constructor(
         ensurePlayer()
     }
 
+    private inner class AvSyncVideoRenderer(
+        context: Context,
+        mediaCodecSelector: MediaCodecSelector,
+        codecAdapterFactory: MediaCodecAdapter.Factory,
+        allowedJoiningTimeMs: Long,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        maxDroppedFramesToNotify: Int,
+    ) : MediaCodecVideoRenderer(
+        Builder(context)
+            .setMediaCodecSelector(mediaCodecSelector)
+            .setCodecAdapterFactory(codecAdapterFactory)
+            .setAllowedJoiningTimeMs(allowedJoiningTimeMs)
+            .setEnableDecoderFallback(enableDecoderFallback)
+            .setEventHandler(eventHandler)
+            .setEventListener(eventListener)
+            .setMaxDroppedFramesToNotify(maxDroppedFramesToNotify),
+    ) {
+        override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+            val offsetUs = currentAvSyncOffsetMs.toLong() * 1_000L
+            val adjustedPositionUs = if (offsetUs == 0L) {
+                positionUs
+            } else {
+                (positionUs - offsetUs).coerceAtLeast(0L)
+            }
+            super.render(adjustedPositionUs, elapsedRealtimeUs)
+        }
+    }
+
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
 
         val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildVideoRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: Handler,
+                eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: ArrayList<Renderer>,
+            ) {
+                out.add(
+                    AvSyncVideoRenderer(
+                        context = context,
+                        mediaCodecSelector = mediaCodecSelector,
+                        codecAdapterFactory = codecAdapterFactory,
+                        allowedJoiningTimeMs = allowedVideoJoiningTimeMs,
+                        enableDecoderFallback = enableDecoderFallback,
+                        eventHandler = eventHandler,
+                        eventListener = eventListener,
+                        maxDroppedFramesToNotify = MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+                    ),
+                )
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink {
-                // Disable AudioTrack playback params so Media3's SonicAudioProcessor
-                // consistently handles pitch/tempo DSP across TV dongle hardware.
-                // Milestone 4 inserts VocalRemoverAudioProcessor via .setAudioProcessors(...).
+                // Disable AudioTrack playback params and float output so 16-bit PCM
+                // flows through SilenceMonitorAudioProcessor -> VocalRemoverAudioProcessor
+                // before SonicAudioProcessor.
                 return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    .setAudioProcessors(arrayOf(silenceMonitorProcessor, vocalRemoverProcessor))
+                    .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
                     .build()
             }
@@ -181,6 +262,9 @@ class KaraokePlayerPlugin private constructor(
 
     fun dispose() {
         stopTicker()
+        silenceMonitorProcessor.monitoringEnabled = false
+        silenceMonitorProcessor.resetWindow()
+        soundboardPlayer.release()
         activeSurfaceView?.let { view ->
             player?.let { view.detachPlayer(it) }
         }
@@ -225,7 +309,18 @@ class KaraokePlayerPlugin private constructor(
                     val autoPlay = call.argument<Boolean>("autoPlay") ?: true
                     val semitones = call.argument<Int>("semitones") ?: currentSemitones
                     val tempo = (call.argument<Double>("tempo") ?: currentTempo.toDouble()).toFloat()
-                    loadStream(videoUrl, audioUrl, autoPlay, semitones, tempo)
+                    val vocalCut = call.argument<Boolean>("vocalCut") ?: vocalRemoverProcessor.vocalCutEnabled
+                    val startPositionMs =
+                        call.argument<Number>("startPositionMs")?.toLong()?.coerceAtLeast(0L) ?: 0L
+                    loadStream(
+                        videoUrl,
+                        audioUrl,
+                        autoPlay,
+                        semitones,
+                        tempo,
+                        vocalCut,
+                        startPositionMs,
+                    )
                     result.success(null)
                 }
 
@@ -244,6 +339,8 @@ class KaraokePlayerPlugin private constructor(
                 "seekTo" -> {
                     val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
                     ensurePlayer().seekTo(positionMs.coerceAtLeast(0L))
+                    silenceMonitorProcessor.resetWindow()
+                    updateSilenceMonitoringState()
                     emitState()
                     result.success(null)
                 }
@@ -256,6 +353,8 @@ class KaraokePlayerPlugin private constructor(
                         if (duration != null) candidate.coerceIn(0L, duration) else candidate.coerceAtLeast(0L)
                     }
                     exo.seekTo(target)
+                    silenceMonitorProcessor.resetWindow()
+                    updateSilenceMonitoringState()
                     emitState()
                     result.success(null)
                 }
@@ -272,6 +371,31 @@ class KaraokePlayerPlugin private constructor(
                     applyPlaybackParameters(currentSemitones, tempo)
                     emitState()
                     result.success(null)
+                }
+
+                "setVocalCut" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    vocalRemoverProcessor.vocalCutEnabled = enabled
+                    emitState()
+                    if (isTicking) {
+                        mainHandler.removeCallbacks(positionTickRunnable)
+                        mainHandler.postDelayed(positionTickRunnable, currentTickIntervalMs())
+                    }
+                    result.success(null)
+                }
+
+                "setAvSyncOffset" -> {
+                    val offsetMs = (call.argument<Number>("offsetMs")?.toInt() ?: 0)
+                        .coerceIn(MIN_AV_SYNC_OFFSET_MS, MAX_AV_SYNC_OFFSET_MS)
+                    currentAvSyncOffsetMs = offsetMs
+                    emitState()
+                    result.success(null)
+                }
+
+                "playSfx" -> {
+                    val sfxId = call.argument<String>("sfxId")?.trim().orEmpty()
+                    val played = soundboardPlayer.play(sfxId)
+                    result.success(played)
                 }
 
                 "stop" -> {
@@ -297,11 +421,17 @@ class KaraokePlayerPlugin private constructor(
         autoPlay: Boolean,
         semitones: Int,
         tempo: Float,
+        vocalCut: Boolean,
+        startPositionMs: Long,
     ) {
         val exo = ensurePlayer()
         lastErrorMessage = null
+        lastErrorCode = null
+        lastErrorRecoverable = false
         videoWidth = 0
         videoHeight = 0
+        silenceMonitorProcessor.monitoringEnabled = false
+        silenceMonitorProcessor.resetWindow()
 
         val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(videoUrl))
         val mediaSource = if (!audioUrl.isNullOrBlank()) {
@@ -313,8 +443,13 @@ class KaraokePlayerPlugin private constructor(
             videoSource
         }
 
+        vocalRemoverProcessor.vocalCutEnabled = vocalCut
         applyPlaybackParameters(semitones, tempo)
-        exo.setMediaSource(mediaSource)
+        if (startPositionMs > 0L) {
+            exo.setMediaSource(mediaSource, startPositionMs)
+        } else {
+            exo.setMediaSource(mediaSource)
+        }
         exo.playWhenReady = autoPlay
         exo.prepare()
         emitState()
@@ -335,7 +470,11 @@ class KaraokePlayerPlugin private constructor(
 
     private fun stopPlayback() {
         stopTicker()
+        silenceMonitorProcessor.monitoringEnabled = false
+        silenceMonitorProcessor.resetWindow()
         lastErrorMessage = null
+        lastErrorCode = null
+        lastErrorRecoverable = false
         isMergedStream = false
         videoWidth = 0
         videoHeight = 0
@@ -350,12 +489,16 @@ class KaraokePlayerPlugin private constructor(
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState != Player.STATE_IDLE) {
             lastErrorMessage = null
+            lastErrorCode = null
+            lastErrorRecoverable = false
         }
+        updateSilenceMonitoringState()
         emitState()
         updateTickerState()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        updateSilenceMonitoringState()
         emitState()
         updateTickerState()
     }
@@ -379,9 +522,56 @@ class KaraokePlayerPlugin private constructor(
 
     override fun onPlayerError(error: PlaybackException) {
         Log.e(TAG, "Playback error: ${error.errorCodeName}", error)
+        silenceMonitorProcessor.monitoringEnabled = false
+        silenceMonitorProcessor.resetWindow()
+        lastErrorCode = error.errorCode
+        lastErrorRecoverable = isRecoverableStreamError(error)
         lastErrorMessage = friendlyPlaybackError(error)
         stopTicker()
         emitState()
+    }
+
+    private fun isRecoverableStreamError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+            else -> false
+        }
+    }
+
+    private fun updateSilenceMonitoringState() {
+        val exo = player
+        val durationMs = exo?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        val positionMs = exo?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val enabled = exo != null &&
+            exo.isPlaying &&
+            durationMs >= MIN_OUTRO_TRACK_DURATION_MS &&
+            positionMs >= (durationMs * OUTRO_START_RATIO).toLong()
+        silenceMonitorProcessor.monitoringEnabled = enabled
+    }
+
+    private fun handleSilenceDetected(dbfs: Double, silentDurationMs: Long) {
+        val exo = player ?: return
+        if (!exo.isPlaying) return
+        val durationMs = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: return
+        val positionMs = exo.currentPosition.coerceAtLeast(0L)
+        if (durationMs < MIN_OUTRO_TRACK_DURATION_MS ||
+            positionMs < (durationMs * OUTRO_START_RATIO).toLong()
+        ) {
+            return
+        }
+        eventSink?.success(
+            mapOf(
+                "event" to "onSilenceDetected",
+                "dbfs" to dbfs,
+                "silentDurationMs" to silentDurationMs,
+                "positionMs" to positionMs,
+                "durationMs" to durationMs,
+            ),
+        )
     }
 
     private fun friendlyPlaybackError(error: PlaybackException): String {
@@ -414,7 +604,7 @@ class KaraokePlayerPlugin private constructor(
 
         if (shouldTick && !isTicking) {
             isTicking = true
-            mainHandler.postDelayed(positionTickRunnable, POSITION_TICK_MS)
+            mainHandler.postDelayed(positionTickRunnable, currentTickIntervalMs())
         } else if (!shouldTick) {
             stopTicker()
         }
@@ -461,7 +651,11 @@ class KaraokePlayerPlugin private constructor(
             "videoWidth" to videoWidth,
             "videoHeight" to videoHeight,
             "isMergedStream" to isMergedStream,
+            "vocalCut" to vocalRemoverProcessor.vocalCutEnabled,
+            "avSyncOffsetMs" to currentAvSyncOffsetMs,
             "errorMessage" to lastErrorMessage,
+            "errorCode" to lastErrorCode,
+            "isRecoverableError" to lastErrorRecoverable,
         )
     }
 }

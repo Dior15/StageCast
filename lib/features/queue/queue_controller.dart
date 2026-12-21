@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants.dart';
+import '../../data/db/app_database.dart';
+import '../../data/lyrics/lrclib_client.dart';
+import '../../data/lyrics/youtube_captions.dart';
 import '../../data/youtube/stream_extractor.dart';
 import '../../player/karaoke_player_controller.dart';
 import 'queue_models.dart';
@@ -12,7 +15,7 @@ import 'queue_models.dart';
 export 'queue_models.dart';
 
 final streamExtractorProvider = Provider<StreamExtractorRepository>(
-  (Ref ref) => const NewPipeStreamExtractor(),
+  (Ref ref) => const RetryingStreamExtractor(NewPipeStreamExtractor()),
 );
 
 final karaokePlayerControllerProvider = Provider<KaraokePlayerController>(
@@ -27,36 +30,319 @@ final karaokePlayerControllerProvider = Provider<KaraokePlayerController>(
 final stageControllerProvider =
     NotifierProvider<StageController, StageState>(StageController.new);
 
-/// Orchestrates queue management, background Isolate stream extraction, and
-/// native Media3 playback/DSP controls for the 10-foot StageScreen.
+/// Orchestrates queue management, Drift SQLite persistence & singer recall,
+/// LRCLIB synced lyrics, native stream extraction, and Media3 playback/DSP.
 class StageController extends Notifier<StageState> {
   static const Uuid _uuid = Uuid();
+  static final RegExp _fourDigitPinPattern = RegExp(r'^\d{4}$');
 
   late KaraokePlayerController _player;
+  StreamSubscription<SilenceDetectedEvent>? _silenceSubscription;
+  Timer? _outroTimer;
+
+  String? _preloadedVideoId;
+  ResolvedStream? _preloadedStream;
+  String? _preloadInFlightVideoId;
+  Future<ResolvedStream>? _preloadInFlight;
+  int? _preloadFailedGeneration;
+  String? _preloadFailedVideoId;
+
+  int _cdnRetryCount = 0;
+  int _lastKnownPositionMs = 0;
   int _loadGeneration = 0;
   int? _handledEndedGeneration;
+  bool _disposed = false;
 
   @override
   StageState build() {
+    _disposed = false;
     _player = ref.read(karaokePlayerControllerProvider);
     _player.addListener(_onPlayerStateChanged);
+    _silenceSubscription = _player.onSilenceDetected.listen(_onSilenceDetected);
     ref.onDispose(() {
+      _disposed = true;
+      _outroTimer?.cancel();
+      _outroTimer = null;
+      unawaited(_silenceSubscription?.cancel());
+      _silenceSubscription = null;
       _player.removeListener(_onPlayerStateChanged);
     });
     return StageState(playback: _player.value);
   }
 
+  /// Restores persisted `queue_items` and recent favorites from Drift SQLite
+  /// on app cold start.
+  Future<void> hydrateFromDatabase() async {
+    try {
+      final AppDatabase db = ref.read(appDatabaseProvider);
+      final List<QueueItem> saved = await db.loadQueueItems();
+      final List<RecentFavorite> favorites = await db.getRecentFavorites();
+      if (_disposed) return;
+      state = state.copyWith(
+        queue: (saved.isNotEmpty &&
+                state.queue.isEmpty &&
+                state.currentTrack == null)
+            ? List<QueueItem>.unmodifiable(saved)
+            : state.queue,
+        recentFavorites: favorites,
+      );
+    } catch (e, st) {
+      debugPrint('Failed to hydrate queue from database: $e\n$st');
+    }
+  }
+
   void _onPlayerStateChanged() {
     final KaraokePlaybackState nextPlayback = _player.value;
-    state = state.copyWith(playback: nextPlayback);
+    if (nextPlayback.status != KaraokePlaybackStatus.error &&
+        nextPlayback.positionMs > 0) {
+      _lastKnownPositionMs = nextPlayback.positionMs;
+    }
+
+    bool shouldClearRecovery = false;
+    if (nextPlayback.status == KaraokePlaybackStatus.playing) {
+      _cdnRetryCount = 0;
+      if (state.isRecoveringStream) {
+        shouldClearRecovery = true;
+      }
+    }
+
+    state = state.copyWith(
+      playback: nextPlayback,
+      isRecoveringStream: shouldClearRecovery ? false : state.isRecoveringStream,
+    );
+
+    // Cancel outro countdown if playback paused, queue emptied, or user sought < 80%.
+    if (state.outroTransition != null) {
+      final bool belowOutro = nextPlayback.durationMs > 0 &&
+          nextPlayback.positionMs <
+              (nextPlayback.durationMs * kOutroTriggerProgress).round();
+      if (!nextPlayback.isPlaying || state.queue.isEmpty || belowOutro) {
+        _cancelOutroCountdown();
+      }
+    }
+
+    // Preload queue[0] stream URL when current track reaches >= 80%.
+    if (state.currentTrack != null &&
+        !state.isResolvingStream &&
+        state.queue.isNotEmpty &&
+        nextPlayback.durationMs > 0 &&
+        nextPlayback.positionMs >=
+            (nextPlayback.durationMs * kPreloadTriggerProgress).round()) {
+      _maybePreloadNextTrack(state.queue.first.videoId, _loadGeneration);
+    }
+
+    // Auto-retry recoverable CDN expiry errors by re-extracting and resuming.
+    if (nextPlayback.status == KaraokePlaybackStatus.error &&
+        nextPlayback.isRecoverableError &&
+        state.currentTrack != null &&
+        !state.isResolvingStream &&
+        !state.isRecoveringStream &&
+        _cdnRetryCount < kMaxCdnPlaybackRetries) {
+      _cdnRetryCount++;
+      _cancelOutroCountdown();
+      final QueueItem failedTrack = state.currentTrack!;
+      final int resumePositionMs = _lastKnownPositionMs;
+      final int expectedGeneration = _loadGeneration;
+      state = state.copyWith(
+        isRecoveringStream: true,
+        clearExtractionError: true,
+      );
+      Future<void>.microtask(
+        () => _recoverCurrentTrackFromCdnError(
+          failedTrack,
+          resumePositionMs,
+          expectedGeneration,
+        ),
+      );
+      return;
+    }
 
     if (nextPlayback.status == KaraokePlaybackStatus.ended &&
         state.currentTrack != null &&
         !state.isResolvingStream &&
         _handledEndedGeneration != _loadGeneration) {
+      _cancelOutroCountdown();
       _handledEndedGeneration = _loadGeneration;
       Future<void>.microtask(_advanceAfterTrackEnded);
     }
+  }
+
+  void _onSilenceDetected(SilenceDetectedEvent event) {
+    if (_disposed ||
+        state.currentTrack == null ||
+        state.isResolvingStream ||
+        state.isRecoveringStream ||
+        state.outroTransition != null ||
+        state.queue.isEmpty ||
+        !state.playback.isPlaying) {
+      return;
+    }
+
+    final int durationMs = event.durationMs > 0
+        ? event.durationMs
+        : state.playback.durationMs;
+    final int positionMs = event.positionMs > 0
+        ? event.positionMs
+        : state.playback.positionMs;
+    if (durationMs <= 0 ||
+        positionMs < (durationMs * kOutroTriggerProgress).round()) {
+      return;
+    }
+
+    _startOutroCountdown(state.queue.first);
+  }
+
+  void _startOutroCountdown(QueueItem nextTrack) {
+    _outroTimer?.cancel();
+    state = state.copyWith(
+      outroTransition: OutroTransition(
+        nextTrack: nextTrack,
+        remainingSeconds: kOutroCountdownSeconds,
+      ),
+    );
+    _outroTimer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+      if (_disposed ||
+          state.currentTrack == null ||
+          state.queue.isEmpty ||
+          !state.playback.isPlaying) {
+        _cancelOutroCountdown();
+        return;
+      }
+      final OutroTransition? transition = state.outroTransition;
+      if (transition == null) {
+        timer.cancel();
+        _outroTimer = null;
+        return;
+      }
+      final int nextRemaining = transition.remainingSeconds - 1;
+      if (nextRemaining <= 0) {
+        _cancelOutroCountdown();
+        unawaited(skipToNext());
+      } else {
+        state = state.copyWith(
+          outroTransition: transition.copyWith(
+            nextTrack: state.queue.first,
+            remainingSeconds: nextRemaining,
+          ),
+        );
+      }
+    });
+  }
+
+  void _cancelOutroCountdown() {
+    _outroTimer?.cancel();
+    _outroTimer = null;
+    if (!_disposed && state.outroTransition != null) {
+      state = state.copyWith(clearOutroTransition: true);
+    }
+  }
+
+  void _syncOutroWithQueue() {
+    final OutroTransition? transition = state.outroTransition;
+    if (transition == null) return;
+    if (state.queue.isEmpty) {
+      _cancelOutroCountdown();
+    } else if (transition.nextTrack.id != state.queue.first.id ||
+        transition.nextTrack.semitoneOffset != state.queue.first.semitoneOffset) {
+      state = state.copyWith(
+        outroTransition: transition.copyWith(nextTrack: state.queue.first),
+      );
+    }
+  }
+
+  void _maybePreloadNextTrack(String videoId, int generation) {
+    final ResolvedStream? cached = _preloadedStream;
+    if (_preloadedVideoId == videoId &&
+        cached != null &&
+        DateTime.now().difference(cached.extractedAt) <
+            kPreloadedStreamMaxAge) {
+      return;
+    }
+    if (_preloadInFlightVideoId == videoId && _preloadInFlight != null) {
+      return;
+    }
+    if (_preloadFailedGeneration == generation &&
+        _preloadFailedVideoId == videoId) {
+      return;
+    }
+
+    final StreamExtractorRepository extractor =
+        ref.read(streamExtractorProvider);
+    final Future<ResolvedStream> future = extractor.resolveStreams(videoId);
+    _preloadInFlightVideoId = videoId;
+    _preloadInFlight = future;
+
+    unawaited(
+      future.then(
+        (ResolvedStream resolved) {
+          if (_preloadInFlight == future) {
+            _preloadInFlight = null;
+            _preloadInFlightVideoId = null;
+          }
+          if (_disposed ||
+              state.queue.isEmpty ||
+              state.queue.first.videoId != videoId) {
+            return;
+          }
+          _preloadedVideoId = videoId;
+          _preloadedStream = resolved;
+          _preloadFailedGeneration = null;
+          _preloadFailedVideoId = null;
+          state = state.copyWith(isNextTrackPreloaded: true);
+        },
+        onError: (Object error, StackTrace st) {
+          if (_preloadInFlight == future) {
+            _preloadInFlight = null;
+            _preloadInFlightVideoId = null;
+          }
+          _preloadFailedGeneration = generation;
+          _preloadFailedVideoId = videoId;
+          debugPrint('Next-track preload skipped for "$videoId": $error');
+        },
+      ),
+    );
+  }
+
+  void _syncPreloadCacheWithQueue() {
+    final String? headVideoId =
+        state.queue.isEmpty ? null : state.queue.first.videoId;
+    if (headVideoId == null || headVideoId != _preloadedVideoId) {
+      _preloadedVideoId = null;
+      _preloadedStream = null;
+      if (state.isNextTrackPreloaded) {
+        state = state.copyWith(isNextTrackPreloaded: false);
+      }
+    }
+  }
+
+  void _clearPreloadCache() {
+    _preloadedVideoId = null;
+    _preloadedStream = null;
+    _preloadInFlightVideoId = null;
+    _preloadInFlight = null;
+    _preloadFailedGeneration = null;
+    _preloadFailedVideoId = null;
+    if (!_disposed && state.isNextTrackPreloaded) {
+      state = state.copyWith(isNextTrackPreloaded: false);
+    }
+  }
+
+  Future<void> _recoverCurrentTrackFromCdnError(
+    QueueItem track,
+    int resumePositionMs,
+    int expectedGeneration,
+  ) async {
+    if (_disposed ||
+        expectedGeneration != _loadGeneration ||
+        state.currentTrack?.id != track.id) {
+      return;
+    }
+    await _startTrack(
+      track,
+      bypassPreload: true,
+      startPositionMs: resumePositionMs,
+      isRecovery: true,
+    );
   }
 
   Future<void> _advanceAfterTrackEnded() async {
@@ -68,9 +354,8 @@ class StageController extends Notifier<StageState> {
     YoutubeTrack track, {
     String singerName = 'Host',
   }) async {
-    final QueueItem item = QueueItem.fromTrack(
+    final QueueItem item = await _buildQueueItemWithRecall(
       track,
-      id: _uuid.v4(),
       singerName: singerName,
     );
     await _startTrack(item);
@@ -81,9 +366,8 @@ class StageController extends Notifier<StageState> {
     String singerName = 'Host',
     bool playIfIdle = true,
   }) async {
-    final QueueItem item = QueueItem.fromTrack(
+    final QueueItem item = await _buildQueueItemWithRecall(
       track,
-      id: _uuid.v4(),
       singerName: singerName,
     );
     if (state.currentTrack == null && playIfIdle) {
@@ -93,15 +377,17 @@ class StageController extends Notifier<StageState> {
     state = state.copyWith(
       queue: List<QueueItem>.unmodifiable(<QueueItem>[...state.queue, item]),
     );
+    _syncPreloadCacheWithQueue();
+    _syncOutroWithQueue();
+    unawaited(_persistQueue());
   }
 
   Future<void> playNext(
     YoutubeTrack track, {
     String singerName = 'Host',
   }) async {
-    final QueueItem item = QueueItem.fromTrack(
+    final QueueItem item = await _buildQueueItemWithRecall(
       track,
-      id: _uuid.v4(),
       singerName: singerName,
     );
     if (state.currentTrack == null) {
@@ -111,6 +397,9 @@ class StageController extends Notifier<StageState> {
     state = state.copyWith(
       queue: List<QueueItem>.unmodifiable(<QueueItem>[item, ...state.queue]),
     );
+    _syncPreloadCacheWithQueue();
+    _syncOutroWithQueue();
+    unawaited(_persistQueue());
   }
 
   void removeFromQueue(String itemId) {
@@ -118,6 +407,9 @@ class StageController extends Notifier<StageState> {
         .where((QueueItem item) => item.id != itemId)
         .toList(growable: false);
     state = state.copyWith(queue: List<QueueItem>.unmodifiable(updated));
+    _syncPreloadCacheWithQueue();
+    _syncOutroWithQueue();
+    unawaited(_persistQueue());
   }
 
   void moveQueueItem(int fromIndex, int toIndex) {
@@ -133,6 +425,9 @@ class StageController extends Notifier<StageState> {
     final QueueItem moved = mutable.removeAt(fromIndex);
     mutable.insert(toIndex, moved);
     state = state.copyWith(queue: List<QueueItem>.unmodifiable(mutable));
+    _syncPreloadCacheWithQueue();
+    _syncOutroWithQueue();
+    unawaited(_persistQueue());
   }
 
   Future<void> playQueueItemNow(String itemId) async {
@@ -143,15 +438,22 @@ class StageController extends Notifier<StageState> {
     final List<QueueItem> remaining = List<QueueItem>.from(state.queue)
       ..removeAt(index);
     state = state.copyWith(queue: List<QueueItem>.unmodifiable(remaining));
+    _syncPreloadCacheWithQueue();
+    _cancelOutroCountdown();
+    unawaited(_persistQueue());
     await _startTrack(target);
   }
 
   void clearQueue() {
     if (state.queue.isEmpty) return;
     state = state.copyWith(queue: const <QueueItem>[]);
+    _syncPreloadCacheWithQueue();
+    _cancelOutroCountdown();
+    unawaited(_persistQueue());
   }
 
   Future<void> skipToNext() async {
+    _cancelOutroCountdown();
     if (state.queue.isEmpty) {
       await stopAndReturnIdle();
       return;
@@ -160,29 +462,50 @@ class StageController extends Notifier<StageState> {
     final List<QueueItem> remaining =
         List<QueueItem>.unmodifiable(state.queue.skip(1));
     state = state.copyWith(queue: remaining);
+    unawaited(_persistQueue());
     await _startTrack(next);
   }
 
   Future<void> retryCurrentTrack() async {
     final QueueItem? current = state.currentTrack;
     if (current == null) return;
-    await _startTrack(current);
+    _cdnRetryCount = 0;
+    await _startTrack(current, bypassPreload: true);
   }
 
   Future<void> restartCurrent() async {
+    _cancelOutroCountdown();
+    _lastKnownPositionMs = 0;
     await _player.seekTo(0);
     await _player.play();
   }
 
   Future<void> stopAndReturnIdle() async {
+    _cancelOutroCountdown();
+    _clearPreloadCache();
+    _cdnRetryCount = 0;
+    _lastKnownPositionMs = 0;
     _loadGeneration++;
     _handledEndedGeneration = null;
+    final bool wasVocalCut =
+        (state.currentTrack?.vocalCut ?? false) || state.playback.vocalCutEnabled;
     state = state.copyWith(
       clearCurrentTrack: true,
       clearResolvedStream: true,
       clearExtractionError: true,
+      clearActiveLyrics: true,
+      clearOutroTransition: true,
+      isLoadingLyrics: false,
       isResolvingStream: false,
+      isRecoveringStream: false,
     );
+    if (wasVocalCut) {
+      try {
+        await _player.setVocalCut(false);
+      } catch (e, st) {
+        debugPrint('Failed to reset vocal cut on idle: $e\n$st');
+      }
+    }
     await _player.stop();
   }
 
@@ -199,9 +522,9 @@ class StageController extends Notifier<StageState> {
     await _player.setPitch(clamped);
     final QueueItem? current = state.currentTrack;
     if (current != null) {
-      state = state.copyWith(
-        currentTrack: current.copyWith(semitoneOffset: clamped),
-      );
+      final QueueItem updated = current.copyWith(semitoneOffset: clamped);
+      state = state.copyWith(currentTrack: updated);
+      unawaited(_persistTrackPrefs(updated));
     }
   }
 
@@ -215,9 +538,9 @@ class StageController extends Notifier<StageState> {
     await _player.setTempo(clamped);
     final QueueItem? current = state.currentTrack;
     if (current != null) {
-      state = state.copyWith(
-        currentTrack: current.copyWith(tempoMultiplier: clamped),
-      );
+      final QueueItem updated = current.copyWith(tempoMultiplier: clamped);
+      state = state.copyWith(currentTrack: updated);
+      unawaited(_persistTrackPrefs(updated));
     }
   }
 
@@ -234,42 +557,284 @@ class StageController extends Notifier<StageState> {
     state = state.copyWith(showQrBadge: !state.showQrBadge);
   }
 
-  void setVocalCut(bool enabled) {
-    // TODO(Milestone 4): wire to native VocalRemoverAudioProcessor over MethodChannel.
+  Future<void> setVocalCut(bool enabled) async {
+    await _player.setVocalCut(enabled);
     final QueueItem? current = state.currentTrack;
     if (current != null) {
-      state = state.copyWith(
-        currentTrack: current.copyWith(vocalCut: enabled),
-      );
+      final QueueItem updated = current.copyWith(vocalCut: enabled);
+      state = state.copyWith(currentTrack: updated);
+      unawaited(_persistTrackPrefs(updated));
+
+      if (enabled && state.activeLyrics == null && !state.isLoadingLyrics) {
+        unawaited(_fetchLyricsForTrack(updated, _loadGeneration));
+      }
     }
   }
 
+  Future<void> setAvSyncOffset(int offsetMs) {
+    return _player.setAvSyncOffset(offsetMs);
+  }
+
+  Future<void> stepAvSyncOffset(int deltaMs) {
+    return _player.stepAvSyncOffset(deltaMs);
+  }
+
+  /// Sets a 4-digit Host PIN and locks queue deletion & skip from phone remotes.
+  bool enableHostLockWithPin(String pin) {
+    final String normalized = pin.trim();
+    if (!_fourDigitPinPattern.hasMatch(normalized)) return false;
+    state = state.copyWith(hostPin: normalized, hostLocked: true);
+    return true;
+  }
+
+  /// Re-locks the stage using the previously configured 4-digit Host PIN.
+  bool lockHost() {
+    if (!state.hasHostPin) return false;
+    state = state.copyWith(hostLocked: true);
+    return true;
+  }
+
+  /// Unlocks the stage when [pin] matches the configured Host PIN.
+  bool unlockHostWithPin(String pin) {
+    if (!state.hostLocked) return true;
+    if (pin.trim() == state.hostPin) {
+      state = state.copyWith(hostLocked: false);
+      return true;
+    }
+    return false;
+  }
+
+  /// Clears the Host PIN (requires matching [pin] when currently locked).
+  bool clearHostPin({String? pin}) {
+    if (state.hostLocked && pin?.trim() != state.hostPin) return false;
+    state = state.copyWith(hostLocked: false, clearHostPin: true);
+    return true;
+  }
+
   String? triggerSfx(String sfxId) {
-    // TODO(Milestone 5): play via native Android SoundPool.
     final String normalized = sfxId.trim().toLowerCase();
     if (!kAllowedSfxIds.contains(normalized)) {
       return null;
     }
-    debugPrint('StageController SFX stub triggered: $normalized');
+    unawaited(_player.playSfx(normalized));
     return normalized;
   }
 
-  Future<void> _startTrack(QueueItem track) async {
+  Future<QueueItem> _buildQueueItemWithRecall(
+    YoutubeTrack track, {
+    required String singerName,
+  }) async {
+    final String normalizedSinger =
+        singerName.trim().isEmpty ? 'Host' : singerName.trim();
+    int semitoneOffset = 0;
+    double tempoMultiplier = 1.0;
+    bool vocalCut = false;
+
+    try {
+      final AppDatabase db = ref.read(appDatabaseProvider);
+      await db.upsertSinger(normalizedSinger);
+      final SingerSongPref? pref =
+          await db.getSingerSongPref(normalizedSinger, track.videoId);
+      if (pref != null) {
+        semitoneOffset =
+            pref.semitoneOffset.clamp(kMinSemitones, kMaxSemitones);
+        tempoMultiplier =
+            ((pref.tempoMultiplier.clamp(kMinTempo, kMaxTempo)) * 100).round() /
+                100.0;
+        vocalCut = pref.vocalCutDefault;
+      }
+    } catch (e, st) {
+      debugPrint('Singer recall skipped for "$normalizedSinger": $e\n$st');
+    }
+
+    return QueueItem.fromTrack(
+      track,
+      id: _uuid.v4(),
+      singerName: normalizedSinger,
+      semitoneOffset: semitoneOffset,
+      tempoMultiplier: tempoMultiplier,
+      vocalCut: vocalCut,
+    );
+  }
+
+  Future<void> _persistQueue() async {
+    if (_disposed) return;
+    try {
+      final AppDatabase db = ref.read(appDatabaseProvider);
+      await db.replaceQueueItems(state.queue);
+    } catch (e, st) {
+      if (!_disposed) {
+        debugPrint('Failed to persist queue: $e\n$st');
+      }
+    }
+  }
+
+  Future<void> _persistTrackPrefs(QueueItem track) async {
+    if (_disposed) return;
+    try {
+      final AppDatabase db = ref.read(appDatabaseProvider);
+      await db.saveSingerSongPref(
+        singerName: track.singerName,
+        videoId: track.videoId,
+        title: track.title,
+        semitoneOffset: track.semitoneOffset,
+        tempoMultiplier: track.tempoMultiplier,
+        vocalCutDefault: track.vocalCut,
+      );
+      final List<RecentFavorite> favorites = await db.getRecentFavorites();
+      if (!_disposed) {
+        state = state.copyWith(recentFavorites: favorites);
+      }
+    } catch (e, st) {
+      if (!_disposed) {
+        debugPrint('Failed to persist singer preferences: $e\n$st');
+      }
+    }
+  }
+
+  Future<void> _fetchLyricsForTrack(QueueItem track, int generation) async {
+    state = state.copyWith(isLoadingLyrics: true);
+    SyncedLyrics? lyrics;
+    try {
+      final LyricsRepository repo = ref.read(lyricsRepositoryProvider);
+      lyrics = await repo.fetchSyncedLyrics(
+        videoId: track.videoId,
+        title: track.title,
+        channelName: track.channelName,
+        durationSec: track.durationSec,
+      );
+    } catch (e, st) {
+      debugPrint('Failed to fetch lyrics for "${track.videoId}": $e\n$st');
+    }
+
+    if (_disposed || generation != _loadGeneration) return;
+
+    if (lyrics != null) {
+      state = state.copyWith(
+        activeLyrics: lyrics,
+        isLoadingLyrics: false,
+      );
+      return;
+    }
+
+    final List<SubtitleCandidate> subtitles =
+        state.resolvedStream?.subtitles ?? const <SubtitleCandidate>[];
+    if (subtitles.isNotEmpty) {
+      await _fetchYouTubeCaptionsFallback(track, subtitles, generation);
+      return;
+    }
+
+    state = state.copyWith(
+      clearActiveLyrics: true,
+      isLoadingLyrics: false,
+    );
+  }
+
+  Future<void> _fetchYouTubeCaptionsFallback(
+    QueueItem track,
+    List<SubtitleCandidate> subtitles,
+    int generation,
+  ) async {
+    if (_disposed || generation != _loadGeneration) return;
+    if (subtitles.isEmpty) {
+      state = state.copyWith(
+        clearActiveLyrics: true,
+        isLoadingLyrics: false,
+      );
+      return;
+    }
+
+    state = state.copyWith(isLoadingLyrics: true);
+    try {
+      final YouTubeCaptionsRepository captionsRepo =
+          ref.read(youtubeCaptionsRepositoryProvider);
+      final SyncedLyrics? captions = await captionsRepo.fetchCaptions(
+        subtitles: subtitles,
+        trackName: track.title,
+        artistName: track.channelName,
+      );
+      if (_disposed || generation != _loadGeneration) return;
+      state = state.copyWith(
+        activeLyrics: captions,
+        clearActiveLyrics: captions == null,
+        isLoadingLyrics: false,
+      );
+    } catch (e, st) {
+      debugPrint(
+        'Failed to fetch YouTube captions for "${track.videoId}": $e\n$st',
+      );
+      if (_disposed || generation != _loadGeneration) return;
+      state = state.copyWith(
+        clearActiveLyrics: true,
+        isLoadingLyrics: false,
+      );
+    }
+  }
+
+  Future<void> _startTrack(
+    QueueItem track, {
+    bool bypassPreload = false,
+    int startPositionMs = 0,
+    bool isRecovery = false,
+  }) async {
+    _cancelOutroCountdown();
     final int generation = ++_loadGeneration;
     _handledEndedGeneration = null;
+    if (!isRecovery) {
+      _cdnRetryCount = 0;
+      _lastKnownPositionMs = 0;
+    }
 
     state = state.copyWith(
       currentTrack: track,
       isResolvingStream: true,
+      isRecoveringStream: isRecovery,
       clearResolvedStream: true,
       clearExtractionError: true,
+      clearOutroTransition: true,
+      clearActiveLyrics: isRecovery ? false : true,
+      isLoadingLyrics: false,
     );
 
+    if (!isRecovery) {
+      unawaited(_persistTrackPrefs(track));
+      if (track.vocalCut) {
+        unawaited(_fetchLyricsForTrack(track, generation));
+      }
+    }
+
     try {
-      final StreamExtractorRepository extractor =
-          ref.read(streamExtractorProvider);
-      final ResolvedStream resolved =
-          await extractor.resolveStreams(track.videoId);
+      ResolvedStream? resolved;
+      if (!bypassPreload) {
+        final ResolvedStream? cached = _preloadedStream;
+        if (_preloadedVideoId == track.videoId &&
+            cached != null &&
+            DateTime.now().difference(cached.extractedAt) <
+                kPreloadedStreamMaxAge) {
+          resolved = cached;
+          _preloadedVideoId = null;
+          _preloadedStream = null;
+        } else if (_preloadInFlightVideoId == track.videoId &&
+            _preloadInFlight != null) {
+          final Future<ResolvedStream> pending = _preloadInFlight!;
+          _preloadInFlight = null;
+          _preloadInFlightVideoId = null;
+          try {
+            resolved = await pending;
+          } catch (_) {
+            // Fall through to a fresh resolve below.
+          }
+        }
+      }
+
+      if (generation != _loadGeneration) return;
+
+      _syncPreloadCacheWithQueue();
+      if (resolved == null) {
+        final StreamExtractorRepository extractor =
+            ref.read(streamExtractorProvider);
+        resolved = await extractor.resolveStreams(track.videoId);
+      }
       if (generation != _loadGeneration) return;
 
       await _player.load(
@@ -278,17 +843,32 @@ class StageController extends Notifier<StageState> {
         autoPlay: true,
         semitones: track.semitoneOffset,
         tempo: track.tempoMultiplier,
+        vocalCut: track.vocalCut,
+        startPositionMs: startPositionMs,
       );
       if (generation != _loadGeneration) return;
 
       state = state.copyWith(
         isResolvingStream: false,
+        isRecoveringStream: false,
         resolvedStream: resolved,
       );
+
+      // If LRCLIB already missed before stream resolution completed, fall back
+      // to YouTube captions now that SubtitleCandidate URLs are available.
+      if ((state.currentTrack?.vocalCut ?? false) &&
+          state.activeLyrics == null &&
+          !state.isLoadingLyrics &&
+          resolved.subtitles.isNotEmpty) {
+        unawaited(
+          _fetchYouTubeCaptionsFallback(track, resolved.subtitles, generation),
+        );
+      }
     } catch (e, st) {
       if (generation != _loadGeneration) return;
       state = state.copyWith(
         isResolvingStream: false,
+        isRecoveringStream: false,
         extractionError: toUserFacingErrorMessage(
           e,
           fallback: 'Could not load this song. Please try again.',

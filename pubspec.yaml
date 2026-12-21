@@ -68,6 +68,7 @@ flutter:
 
   assets:
     - assets/web/remote.html
+    - assets/sfx/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

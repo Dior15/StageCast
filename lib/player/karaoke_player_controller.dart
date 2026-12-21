@@ -33,6 +33,31 @@ enum KaraokePlaybackStatus {
   }
 }
 
+/// Event emitted by the native RMS silence monitor during the final 20% of a track.
+@immutable
+class SilenceDetectedEvent {
+  const SilenceDetectedEvent({
+    required this.dbfs,
+    required this.silentDurationMs,
+    required this.positionMs,
+    required this.durationMs,
+  });
+
+  final double dbfs;
+  final int silentDurationMs;
+  final int positionMs;
+  final int durationMs;
+
+  factory SilenceDetectedEvent.fromMap(Map<Object?, Object?> map) {
+    return SilenceDetectedEvent(
+      dbfs: (map['dbfs'] as num?)?.toDouble() ?? -120.0,
+      silentDurationMs: (map['silentDurationMs'] as num?)?.toInt() ?? 0,
+      positionMs: (map['positionMs'] as num?)?.toInt() ?? 0,
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
 @immutable
 class KaraokePlaybackState {
   const KaraokePlaybackState({
@@ -46,7 +71,11 @@ class KaraokePlaybackState {
     this.videoWidth = 0,
     this.videoHeight = 0,
     this.isMergedStream = false,
+    this.vocalCutEnabled = false,
+    this.avSyncOffsetMs = 0,
     this.errorMessage,
+    this.errorCode,
+    this.isRecoverableError = false,
   });
 
   final KaraokePlaybackStatus status;
@@ -59,7 +88,11 @@ class KaraokePlaybackState {
   final int videoWidth;
   final int videoHeight;
   final bool isMergedStream;
+  final bool vocalCutEnabled;
+  final int avSyncOffsetMs;
   final String? errorMessage;
+  final int? errorCode;
+  final bool isRecoverableError;
 
   static const KaraokePlaybackState initial = KaraokePlaybackState();
 
@@ -83,7 +116,12 @@ class KaraokePlaybackState {
       videoWidth: (map['videoWidth'] as num?)?.toInt() ?? 0,
       videoHeight: (map['videoHeight'] as num?)?.toInt() ?? 0,
       isMergedStream: map['isMergedStream'] as bool? ?? false,
+      vocalCutEnabled: map['vocalCut'] as bool? ?? false,
+      avSyncOffsetMs: ((map['avSyncOffsetMs'] as num?)?.toInt() ?? 0)
+          .clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs),
       errorMessage: map['errorMessage'] as String?,
+      errorCode: (map['errorCode'] as num?)?.toInt(),
+      isRecoverableError: map['isRecoverableError'] as bool? ?? false,
     );
   }
 
@@ -98,7 +136,11 @@ class KaraokePlaybackState {
     int? videoWidth,
     int? videoHeight,
     bool? isMergedStream,
+    bool? vocalCutEnabled,
+    int? avSyncOffsetMs,
     String? errorMessage,
+    int? errorCode,
+    bool? isRecoverableError,
     bool clearError = false,
   }) {
     return KaraokePlaybackState(
@@ -112,7 +154,12 @@ class KaraokePlaybackState {
       videoWidth: videoWidth ?? this.videoWidth,
       videoHeight: videoHeight ?? this.videoHeight,
       isMergedStream: isMergedStream ?? this.isMergedStream,
+      vocalCutEnabled: vocalCutEnabled ?? this.vocalCutEnabled,
+      avSyncOffsetMs: avSyncOffsetMs ?? this.avSyncOffsetMs,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      errorCode: clearError ? null : (errorCode ?? this.errorCode),
+      isRecoverableError:
+          clearError ? false : (isRecoverableError ?? this.isRecoverableError),
     );
   }
 }
@@ -128,9 +175,15 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
 
   final MethodChannel _methodChannel;
   final EventChannel _eventChannel;
+  final StreamController<SilenceDetectedEvent> _silenceController =
+      StreamController<SilenceDetectedEvent>.broadcast();
   StreamSubscription<dynamic>? _eventSubscription;
   bool _initialized = false;
   bool _disposed = false;
+
+  /// Broadcast stream emitting smart outro silence detections from native PCM tap.
+  Stream<SilenceDetectedEvent> get onSilenceDetected =>
+      _silenceController.stream;
 
   Future<void> initialize() async {
     if (_initialized || _disposed) return;
@@ -140,6 +193,10 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
       (dynamic event) {
         if (_disposed) return;
         if (event is Map<Object?, Object?>) {
+          if (event['event'] == 'onSilenceDetected') {
+            _silenceController.add(SilenceDetectedEvent.fromMap(event));
+            return;
+          }
           value = KaraokePlaybackState.fromMap(event);
         }
       },
@@ -170,22 +227,31 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     bool autoPlay = true,
     int? semitones,
     double? tempo,
+    bool? vocalCut,
+    int startPositionMs = 0,
   }) async {
     final int clampedSemitones =
         (semitones ?? value.semitones).clamp(kMinSemitones, kMaxSemitones);
     final double clampedTempo = _clampAndRoundTempo(tempo ?? value.tempo);
+    final bool resolvedVocalCut = vocalCut ?? value.vocalCutEnabled;
     final String? normalizedAudio =
         (audioUrl != null && audioUrl.trim().isNotEmpty)
             ? audioUrl.trim()
             : null;
 
-    await _methodChannel.invokeMethod<void>('load', <String, Object?>{
+    final Map<String, Object?> args = <String, Object?>{
       'videoUrl': videoUrl.trim(),
       'audioUrl': normalizedAudio,
       'autoPlay': autoPlay,
       'semitones': clampedSemitones,
       'tempo': clampedTempo,
-    });
+      'vocalCut': resolvedVocalCut,
+    };
+    if (startPositionMs > 0) {
+      args['startPositionMs'] = startPositionMs;
+    }
+
+    await _methodChannel.invokeMethod<void>('load', args);
   }
 
   Future<void> play() async {
@@ -251,6 +317,46 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     return setTempo(value.tempo + delta);
   }
 
+  Future<void> setVocalCut(bool enabled) async {
+    await _methodChannel.invokeMethod<void>(
+      'setVocalCut',
+      <String, Object?>{'enabled': enabled},
+    );
+    if (!_disposed) {
+      value = value.copyWith(vocalCutEnabled: enabled);
+    }
+  }
+
+  Future<void> setAvSyncOffset(int offsetMs) async {
+    final int clamped =
+        offsetMs.clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs);
+    await _methodChannel.invokeMethod<void>(
+      'setAvSyncOffset',
+      <String, Object?>{'offsetMs': clamped},
+    );
+    if (!_disposed) {
+      value = value.copyWith(avSyncOffsetMs: clamped);
+    }
+  }
+
+  Future<void> stepAvSyncOffset(int deltaMs) {
+    return setAvSyncOffset(value.avSyncOffsetMs + deltaMs);
+  }
+
+  Future<bool> playSfx(String sfxId) async {
+    final String normalized = sfxId.trim().toLowerCase();
+    if (!kAllowedSfxIds.contains(normalized)) return false;
+    try {
+      final bool? played = await _methodChannel.invokeMethod<bool>(
+        'playSfx',
+        <String, Object?>{'sfxId': normalized},
+      );
+      return played ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   Future<void> stop() async {
     await _methodChannel.invokeMethod<void>('stop');
   }
@@ -265,6 +371,7 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     _disposed = true;
     _eventSubscription?.cancel();
     _eventSubscription = null;
+    unawaited(_silenceController.close());
     super.dispose();
   }
 }

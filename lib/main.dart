@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'core/constants.dart';
+import 'features/queue/queue_controller.dart';
 import 'features/stage/stage_screen.dart';
 import 'server/local_remote_server.dart';
 
@@ -44,6 +45,7 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(ref.read(stageControllerProvider.notifier).hydrateFromDatabase());
     unawaited(ref.read(localRemoteServerProvider).start());
   }
 

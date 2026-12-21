@@ -13,6 +13,7 @@ import 'package:shelf_web_socket/shelf_web_socket.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/constants.dart';
+import '../data/db/app_database.dart';
 import '../data/youtube/stream_extractor.dart';
 import '../features/queue/queue_controller.dart';
 import '../player/karaoke_player_controller.dart';
@@ -90,6 +91,13 @@ final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
     readStageState: () => ref.read(stageControllerProvider),
     onInfoChanged: (RemoteServerInfo info) {
       ref.read(remoteServerInfoProvider.notifier).update(info);
+    },
+    singersLoader: () async {
+      final List<SingerProfile> singers =
+          await ref.read(appDatabaseProvider).getAllSingers();
+      return singers
+          .map((SingerProfile s) => s.toApiJson())
+          .toList(growable: false);
     },
   );
 
@@ -475,7 +483,7 @@ class LocalRemoteServer {
             'semitoneOffset': state.playback.semitones,
             'tempoMultiplier': state.playback.tempo,
             'vocalCut': track.vocalCut,
-            'lyricsAvailable': false,
+            'lyricsAvailable': state.lyricsAvailable,
           };
 
     final List<Map<String, Object?>> queueJson = state.queue
@@ -604,6 +612,7 @@ class LocalRemoteServer {
   }
 
   void _handleQueueRemove(Map<String, Object?> payload) {
+    if (_readStageState().hostLocked) return;
     final String id = (payload['id'] as String?)?.trim() ?? '';
     if (id.isEmpty) return;
     _stageController.removeFromQueue(id);
@@ -624,7 +633,7 @@ class LocalRemoteServer {
   void _handleToggleVocalCut(Map<String, Object?> payload) {
     final Object? enabled = payload['enabled'];
     if (enabled is! bool) return;
-    _stageController.setVocalCut(enabled);
+    unawaited(_stageController.setVocalCut(enabled));
   }
 
   void _handlePlayerAction(Map<String, Object?> payload) {
@@ -634,6 +643,7 @@ class LocalRemoteServer {
       case 'PLAY_PAUSE':
         unawaited(_stageController.togglePlayPause());
       case 'NEXT':
+        if (_readStageState().hostLocked) return;
         unawaited(_stageController.skipToNext());
       case 'RESTART':
         unawaited(_stageController.restartCurrent());

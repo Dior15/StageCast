@@ -21,8 +21,8 @@ const List<String> _kSuggestedSearches = <String>[
 enum _TrackPickAction { playNow, addToQueue, playNext }
 
 /// Full-screen D-pad navigable TV YouTube search modal with voice-to-text
-/// TextField support, karaoke toggle (ON by default), and a 2-row horizontal
-/// result card grid.
+/// TextField support, karaoke toggle (ON by default), 10-foot readable 2-row
+/// horizontal card grid, and vertical TV action dialog.
 class TvSearchModal extends ConsumerStatefulWidget {
   const TvSearchModal({
     super.key,
@@ -45,6 +45,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       FocusNode(debugLabel: 'TvSearchTextField');
   final FocusNode _karaokeToggleFocusNode =
       FocusNode(debugLabel: 'TvSearchKaraokeToggle');
+  final FocusNode _searchBtnFocusNode =
+      FocusNode(debugLabel: 'TvSearchSubmitBtn');
+  final FocusNode _closeBtnFocusNode =
+      FocusNode(debugLabel: 'TvSearchCloseBtn');
   final FocusNode _firstResultFocusNode =
       FocusNode(debugLabel: 'TvSearchFirstResult');
   final FocusNode _firstSuggestionFocusNode =
@@ -52,6 +56,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
   final FocusNode _retrySearchFocusNode =
       FocusNode(debugLabel: 'TvSearchRetry');
   bool _fieldFocused = false;
+  bool _autoFocusFirstResultOnLoad = false;
 
   @override
   void initState() {
@@ -61,6 +66,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     _searchFieldFocusNode.addListener(_onFieldFocusChange);
 
     if (initial.isNotEmpty) {
+      _autoFocusFirstResultOnLoad = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           ref.read(searchControllerProvider.notifier).search(initial);
@@ -80,6 +86,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     _searchFieldFocusNode.removeListener(_onFieldFocusChange);
     _searchFieldFocusNode.dispose();
     _karaokeToggleFocusNode.dispose();
+    _searchBtnFocusNode.dispose();
+    _closeBtnFocusNode.dispose();
     _firstResultFocusNode.dispose();
     _firstSuggestionFocusNode.dispose();
     _retrySearchFocusNode.dispose();
@@ -114,16 +122,16 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
 
     final _TrackPickAction? action = await showDialog<_TrackPickAction>(
       context: context,
-      barrierColor: const Color(0xB3000000),
+      barrierColor: const Color(0xBD000000),
       builder: (BuildContext dialogContext) {
         return Dialog(
           backgroundColor: kHudSurfaceElevated,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: kHudBorder, width: 1.5),
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: kHudBorderStrong, width: 1.5),
           ),
           child: SizedBox(
-            width: 460,
+            width: 420,
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -133,26 +141,26 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                   Row(
                     children: <Widget>[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(10),
                         child: SizedBox(
-                          width: 96,
-                          height: 54,
+                          width: 108,
+                          height: 61,
                           child: Image.network(
                             track.thumbnailUrl,
                             cacheWidth: kThumbnailCacheWidth,
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => const ColoredBox(
-                              color: Color(0xFF21262D),
+                              color: Color(0xFF1E293B),
                               child: Icon(
-                                Icons.music_note,
+                                Icons.music_note_rounded,
                                 color: kTextMuted,
-                                size: 22,
+                                size: 24,
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,18 +172,22 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: kTextPrimary,
-                                fontSize: 15,
+                                fontSize: 16,
                                 fontWeight: FontWeight.w700,
+                                height: 1.2,
                               ),
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 4),
                             Text(
                               '${track.channelName}  •  ${formatDurationSec(track.durationSec)}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                color: kTextMuted,
-                                fontSize: 12,
+                                color: kTextSecondary,
+                                fontSize: 12.5,
+                                fontFeatures: <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ],
@@ -184,47 +196,50 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        TvFocusButton(
-                          label: 'Play Now',
-                          icon: Icons.play_arrow,
-                          compact: true,
-                          autofocus: isIdle,
-                          selected: isIdle,
-                          onPressed: () => Navigator.of(dialogContext)
-                              .pop(_TrackPickAction.playNow),
-                        ),
-                        const SizedBox(width: 8),
-                        TvFocusButton(
-                          label: 'Add to Queue',
-                          icon: Icons.queue_music,
-                          compact: true,
-                          autofocus: !isIdle,
-                          selected: !isIdle,
-                          onPressed: () => Navigator.of(dialogContext)
-                              .pop(_TrackPickAction.addToQueue),
-                        ),
-                        const SizedBox(width: 8),
-                        TvFocusButton(
-                          label: 'Play Next',
-                          icon: Icons.playlist_play,
-                          compact: true,
-                          onPressed: () => Navigator.of(dialogContext)
-                              .pop(_TrackPickAction.playNext),
-                        ),
-                        const SizedBox(width: 8),
-                        TvFocusButton(
-                          label: 'Cancel',
-                          compact: true,
-                          onPressed: () => Navigator.of(dialogContext).pop(),
-                        ),
-                      ],
-                    ),
+                  TvFocusButton(
+                    label: 'Play Now',
+                    subtitle: 'Start immediately on the TV stage',
+                    icon: Icons.play_arrow_rounded,
+                    variant: isIdle
+                        ? TvButtonVariant.primary
+                        : TvButtonVariant.secondary,
+                    autofocus: isIdle,
+                    selected: isIdle,
+                    expand: true,
+                    onPressed: () => Navigator.of(dialogContext)
+                        .pop(_TrackPickAction.playNow),
+                  ),
+                  const SizedBox(height: 8),
+                  TvFocusButton(
+                    label: 'Add to Queue',
+                    subtitle: 'Place at the end of Up Next',
+                    icon: Icons.queue_music_rounded,
+                    variant: !isIdle
+                        ? TvButtonVariant.primary
+                        : TvButtonVariant.secondary,
+                    autofocus: !isIdle,
+                    selected: !isIdle,
+                    expand: true,
+                    onPressed: () => Navigator.of(dialogContext)
+                        .pop(_TrackPickAction.addToQueue),
+                  ),
+                  const SizedBox(height: 8),
+                  TvFocusButton(
+                    label: 'Play Next',
+                    subtitle: 'Sing right after the current track',
+                    icon: Icons.playlist_play_rounded,
+                    variant: TvButtonVariant.secondary,
+                    expand: true,
+                    onPressed: () => Navigator.of(dialogContext)
+                        .pop(_TrackPickAction.playNext),
+                  ),
+                  const SizedBox(height: 8),
+                  TvFocusButton(
+                    label: 'Cancel',
+                    variant: TvButtonVariant.subtle,
+                    compact: true,
+                    expand: true,
+                    onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
                 ],
               ),
@@ -267,7 +282,23 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<SearchState>(searchControllerProvider,
+        (SearchState? prev, SearchState next) {
+      if (_autoFocusFirstResultOnLoad &&
+          (prev?.isLoading ?? false) &&
+          !next.isLoading &&
+          next.results.isNotEmpty) {
+        _autoFocusFirstResultOnLoad = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _focusNodeIfAttached(_firstResultFocusNode);
+          }
+        });
+      }
+    });
+
     final SearchState searchState = ref.watch(searchControllerProvider);
+    final StageState stageState = ref.watch(stageControllerProvider);
 
     return FocusScope(
       autofocus: true,
@@ -315,10 +346,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     Expanded(
                       child: Container(
                         decoration: BoxDecoration(
-                          color: kStageBackground,
-                          borderRadius: BorderRadius.circular(10),
+                          color: kStageSurface,
+                          borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: _fieldFocused ? kFocusCyan : kHudBorder,
+                            color: _fieldFocused ? kFocusCyan : kHudBorderStrong,
                             width: _fieldFocused ? 3.0 : 1.5,
                           ),
                         ),
@@ -337,7 +368,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                           decoration: const InputDecoration(
                             hintText: 'Search YouTube songs (or press mic)...',
                             hintStyle: TextStyle(color: kTextMuted),
-                            prefixIcon: Icon(Icons.search, color: kFocusCyan),
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              color: kFocusCyan,
+                            ),
                             border: InputBorder.none,
                             contentPadding: EdgeInsets.symmetric(
                               horizontal: 14,
@@ -353,7 +387,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                       label: searchState.karaokeOnly
                           ? 'Karaoke: ON'
                           : 'Karaoke: OFF',
-                      icon: Icons.mic,
+                      icon: Icons.mic_rounded,
+                      variant: TvButtonVariant.secondary,
                       selected: searchState.karaokeOnly,
                       compact: true,
                       onPressed: () {
@@ -372,15 +407,19 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     ),
                     const SizedBox(width: 8),
                     TvFocusButton(
+                      focusNode: _searchBtnFocusNode,
                       label: 'Search',
-                      icon: Icons.arrow_forward,
+                      icon: Icons.arrow_forward_rounded,
+                      variant: TvButtonVariant.primary,
                       compact: true,
                       onPressed: () => _submitSearch(),
                     ),
                     const SizedBox(width: 8),
                     TvFocusButton(
+                      focusNode: _closeBtnFocusNode,
                       label: 'Close',
-                      icon: Icons.close,
+                      icon: Icons.close_rounded,
+                      variant: TvButtonVariant.subtle,
                       compact: true,
                       onPressed: widget.onClose,
                     ),
@@ -399,7 +438,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                           : 'Searching all YouTube tracks  •  D-pad to browse  •  BACK to close',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: kTextMuted, fontSize: 12),
+                      style: const TextStyle(color: kTextMuted, fontSize: 12.5),
                     ),
                   ),
                   if (searchState.results.isNotEmpty) ...<Widget>[
@@ -408,8 +447,11 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                       '${searchState.results.length} results',
                       style: const TextStyle(
                         color: kFocusCyan,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
                       ),
                     ),
                   ],
@@ -419,7 +461,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
 
               // Results body
               Expanded(
-                child: _buildResultsBody(searchState),
+                child: _buildResultsBody(searchState, stageState),
               ),
             ],
           ),
@@ -428,7 +470,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     );
   }
 
-  Widget _buildResultsBody(SearchState searchState) {
+  Widget _buildResultsBody(SearchState searchState, StageState stageState) {
     if (searchState.isLoading) {
       return const Center(
         child: Column(
@@ -438,7 +480,11 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
             SizedBox(height: 14),
             Text(
               'Searching YouTube...',
-              style: TextStyle(color: kTextPrimary, fontSize: 16),
+              style: TextStyle(
+                color: kTextPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
         ),
@@ -449,25 +495,29 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       return Center(
         child: Container(
           constraints: const BoxConstraints(maxWidth: 520),
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             color: kHudSurfaceElevated,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: kStatusRed, width: 1.5),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Icon(Icons.error_outline, color: kStatusRed, size: 32),
+              const Icon(
+                Icons.error_outline_rounded,
+                color: kStatusRed,
+                size: 34,
+              ),
               const SizedBox(height: 10),
               Text(
                 'Search failed: ${searchState.errorMessage}',
                 textAlign: TextAlign.center,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: kTextPrimary, fontSize: 14),
+                style: const TextStyle(color: kTextPrimary, fontSize: 14.5),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Focus(
                 skipTraversal: true,
                 canRequestFocus: false,
@@ -476,7 +526,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     return KeyEventResult.ignored;
                   }
                   if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
-                    _focusNodeIfAttached(_searchFieldFocusNode);
+                    _focusNodeIfAttached(_karaokeToggleFocusNode);
                     return KeyEventResult.handled;
                   }
                   return KeyEventResult.ignored;
@@ -484,7 +534,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                 child: TvFocusButton(
                   focusNode: _retrySearchFocusNode,
                   label: 'Retry Search',
-                  icon: Icons.refresh,
+                  icon: Icons.refresh_rounded,
+                  variant: TvButtonVariant.primary,
                   compact: true,
                   onPressed: () => _submitSearch(),
                 ),
@@ -502,17 +553,21 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
         children: <Widget>[
           Icon(
             searchState.hasSearched
-                ? Icons.search_off
+                ? Icons.search_off_rounded
                 : Icons.travel_explore_outlined,
             color: kTextMuted,
-            size: 40,
+            size: 42,
           ),
           const SizedBox(height: 10),
           Text(
             searchState.hasSearched
                 ? 'No videos found for "${searchState.query}".'
                 : 'Type a song title or pick a quick suggestion below.',
-            style: const TextStyle(color: kTextPrimary, fontSize: 16),
+            style: const TextStyle(
+              color: kTextPrimary,
+              fontSize: 16.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 16),
           Focus(
@@ -544,7 +599,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                   return TvFocusButton(
                     focusNode: index == 0 ? _firstSuggestionFocusNode : null,
                     label: suggestion,
-                    icon: Icons.music_note,
+                    icon: Icons.music_note_rounded,
+                    variant: TvButtonVariant.secondary,
                     compact: true,
                     onPressed: () => _submitSearch(suggestion),
                   );
@@ -555,6 +611,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
         ],
       );
     }
+
+    final String? currentVideoId = stageState.currentTrack?.videoId;
+    final Set<String> queuedVideoIds =
+        stageState.queue.map((QueueItem q) => q.videoId).toSet();
 
     // 2-row horizontal card grid per TV UI/UX Spec 4.2.
     return GridView.builder(
@@ -571,6 +631,9 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       itemBuilder: (BuildContext context, int index) {
         final YoutubeTrack track = searchState.results[index];
         final bool isTopRow = index.isEven;
+        final bool isPlayingNow = currentVideoId == track.videoId;
+        final bool isInQueue = queuedVideoIds.contains(track.videoId);
+
         return Focus(
           skipTraversal: true,
           canRequestFocus: false,
@@ -579,7 +642,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
               return KeyEventResult.ignored;
             }
             if (isTopRow && event.logicalKey == LogicalKeyboardKey.arrowUp) {
-              _focusNodeIfAttached(_searchFieldFocusNode);
+              // Avoid forcing soft keyboard open when browsing up from results.
+              _focusNodeIfAttached(_karaokeToggleFocusNode);
               return KeyEventResult.handled;
             }
             if (!isTopRow && event.logicalKey == LogicalKeyboardKey.arrowDown) {
@@ -591,86 +655,120 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
             focusNode: index == 0 ? _firstResultFocusNode : null,
             autofocus: index == 0,
             onPressed: () => _onTrackSelected(track),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    Image.network(
-                      track.thumbnailUrl,
-                      cacheWidth: kThumbnailCacheWidth,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const ColoredBox(
-                        color: Color(0xFF21262D),
-                        child: Center(
-                          child: Icon(
-                            Icons.music_video,
-                            color: kTextMuted,
-                            size: 32,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      Image.network(
+                        track.thumbnailUrl,
+                        cacheWidth: kThumbnailCacheWidth,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const ColoredBox(
+                          color: Color(0xFF1E293B),
+                          child: Center(
+                            child: Icon(
+                              Icons.music_video_rounded,
+                              color: kTextMuted,
+                              size: 32,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
+                      if (isPlayingNow || isInQueue)
+                        Positioned(
+                          left: 6,
+                          top: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isPlayingNow
+                                  ? const Color(0xE6113621)
+                                  : const Color(0xE60E3142),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: isPlayingNow ? kStatusGreen : kFocusCyan,
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Text(
+                              isPlayingNow ? 'PLAYING' : 'IN QUEUE',
+                              style: TextStyle(
+                                color: isPlayingNow ? kStatusGreen : kFocusCyan,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ),
                         ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xCC0D1117),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          formatDurationSec(track.durationSec),
-                          style: const TextStyle(
-                            color: kTextPrimary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xD9080B12),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Text(
+                            formatDurationSec(track.durationSec),
+                            style: const TextStyle(
+                              color: kTextPrimary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      track.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: kTextPrimary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        track.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: kTextPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          height: 1.2,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      track.channelName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: kTextMuted,
-                        fontSize: 11,
+                      const SizedBox(height: 3),
+                      Text(
+                        track.channelName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: kTextSecondary,
+                          fontSize: 12,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         );
       },
     );

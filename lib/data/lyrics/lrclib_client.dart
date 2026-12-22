@@ -5,208 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
-@immutable
-class LyricLine {
-  const LyricLine({
-    required this.timestampMs,
-    required this.text,
-  });
+import 'karalyr_client.dart';
+import 'lyrics_models.dart';
 
-  final int timestampMs;
-  final String text;
-}
-
-@immutable
-class SyncedLyrics {
-  const SyncedLyrics({
-    required this.trackName,
-    required this.artistName,
-    required this.lines,
-  });
-
-  final String trackName;
-  final String artistName;
-  final List<LyricLine> lines;
-
-  /// Binary search returning the index of the last line at or before [positionMs],
-  /// or `-1` before the first timestamped line.
-  int activeIndexAt(int positionMs) {
-    if (lines.isEmpty) return -1;
-    int low = 0;
-    int high = lines.length - 1;
-    int result = -1;
-    while (low <= high) {
-      final int mid = low + ((high - low) >> 1);
-      if (lines[mid].timestampMs <= positionMs) {
-        result = mid;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return result;
-  }
-
-  /// Active lyric line text at [positionMs], or `null` during intros/breaks.
-  String? activeLineAt(int positionMs) {
-    final int idx = activeIndexAt(positionMs);
-    if (idx < 0 || idx >= lines.length) return null;
-    final String text = lines[idx].text.trim();
-    return text.isEmpty ? null : text;
-  }
-
-  /// Next non-empty lyric line after the active line at [positionMs].
-  String? nextLineAt(int positionMs) {
-    final int idx = activeIndexAt(positionMs);
-    for (int i = idx + 1; i < lines.length; i++) {
-      final String text = lines[i].text.trim();
-      if (text.isNotEmpty) {
-        return text;
-      }
-    }
-    return null;
-  }
-}
-
-final RegExp _kTimestampPattern = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
-final RegExp _kOffsetPattern = RegExp(r'^\[offset:\s*([+-]?\d+)\s*\]$', caseSensitive: false);
-final RegExp _kMetadataPattern = RegExp(r'^\[[a-zA-Z]+:[^\]]*\]$');
-final RegExp _kBracketNoisePattern = RegExp(
-  r'[\(\[]([^)\]]*(?:official|music\s*video|lyric|lyrics|karaoke|instrumental|audio|visualizer|remaster|hd|4k|hq|live|version|explicit|clean|mv|full\s*song|with\s*lyrics)[^)\]]*)[\)\]]',
-  caseSensitive: false,
-);
-final RegExp _kChannelNoisePattern = RegExp(
-  r'\s*(?:-\s*topic|vevo|official\s*channel|official)\s*$',
-  caseSensitive: false,
-);
-final RegExp _kWhitespacePattern = RegExp(r'\s+');
-final RegExp _kArtistTrackSplitPattern = RegExp(r'\s+[-–—]\s+');
-
-/// Parses `.lrc` content into chronologically sorted [LyricLine] entries.
-///
-/// Supports `[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss.x]`, `[mm:ss]`, and
-/// `[mm:ss:xx]` timestamps, multiple timestamps per line, `[offset:+/-ms]`,
-/// metadata tag skipping, and blank instrumental pause markers.
-List<LyricLine> parseLrc(String raw) {
-  if (raw.trim().isEmpty) return const <LyricLine>[];
-
-  final List<String> rawLines = raw.split(RegExp(r'\r?\n'));
-  int offsetMs = 0;
-
-  for (final String line in rawLines) {
-    final RegExpMatch? offsetMatch = _kOffsetPattern.firstMatch(line.trim());
-    if (offsetMatch != null) {
-      offsetMs = int.tryParse(offsetMatch.group(1) ?? '') ?? 0;
-    }
-  }
-
-  final List<LyricLine> parsed = <LyricLine>[];
-  for (final String rawLine in rawLines) {
-    final String trimmed = rawLine.trim();
-    if (trimmed.isEmpty) continue;
-
-    final List<RegExpMatch> matches =
-        _kTimestampPattern.allMatches(trimmed).toList(growable: false);
-    if (matches.isEmpty) {
-      // Ignore metadata tags ([ar:], [ti:], [offset:], etc.) and plain text.
-      if (_kMetadataPattern.hasMatch(trimmed)) continue;
-      continue;
-    }
-
-    // Collect timestamps only from the leading timestamp prefix of the line.
-    int cursor = 0;
-    final List<int> timestamps = <int>[];
-    for (final RegExpMatch match in matches) {
-      if (match.start != cursor &&
-          trimmed.substring(cursor, match.start).trim().isNotEmpty) {
-        break;
-      }
-      final int minutes = int.tryParse(match.group(1) ?? '') ?? 0;
-      final int seconds = int.tryParse(match.group(2) ?? '') ?? 0;
-      final String? fracRaw = match.group(3);
-      int millis = 0;
-      if (fracRaw != null && fracRaw.isNotEmpty) {
-        if (fracRaw.length == 1) {
-          millis = (int.tryParse(fracRaw) ?? 0) * 100;
-        } else if (fracRaw.length == 2) {
-          millis = (int.tryParse(fracRaw) ?? 0) * 10;
-        } else {
-          millis = int.tryParse(fracRaw.substring(0, 3)) ?? 0;
-        }
-      }
-      final int totalMs = ((minutes * 60) + seconds) * 1000 + millis + offsetMs;
-      timestamps.add(totalMs < 0 ? 0 : totalMs);
-      cursor = match.end;
-    }
-
-    final String text = trimmed.substring(cursor).trim();
-    for (final int ts in timestamps) {
-      parsed.add(LyricLine(timestampMs: ts, text: text));
-    }
-  }
-
-  parsed.sort((LyricLine a, LyricLine b) => a.timestampMs.compareTo(b.timestampMs));
-  return List<LyricLine>.unmodifiable(parsed);
-}
-
-/// Cleans YouTube video titles and channel names into LRCLIB lookup terms.
-({String trackName, String artistName, String query}) parseTrackQuery(
-  String title,
-  String channelName,
-) {
-  String cleanedTitle = title
-      .replaceAll(_kBracketNoisePattern, ' ')
-      .replaceAll(RegExp(r'\s*\|\s*.*$'), '')
-      .replaceAll(_kWhitespacePattern, ' ')
-      .trim();
-
-  if (cleanedTitle.isEmpty) {
-    cleanedTitle = title.trim();
-  }
-
-  final String cleanedChannel = channelName
-      .replaceAll(_kChannelNoisePattern, '')
-      .replaceAll(_kWhitespacePattern, ' ')
-      .trim();
-
-  String artistName = '';
-  String trackName = cleanedTitle;
-
-  final RegExpMatch? splitMatch = _kArtistTrackSplitPattern.firstMatch(cleanedTitle);
-  if (splitMatch != null) {
-    final String left = cleanedTitle.substring(0, splitMatch.start).trim();
-    final String right = cleanedTitle.substring(splitMatch.end).trim();
-    if (left.isNotEmpty && right.isNotEmpty) {
-      artistName = left;
-      trackName = right;
-    }
-  } else if (cleanedChannel.isNotEmpty) {
-    artistName = cleanedChannel;
-  }
-
-  final String query = artistName.isNotEmpty &&
-          !cleanedTitle.toLowerCase().contains(artistName.toLowerCase())
-      ? '$artistName $trackName'.trim()
-      : trackName;
-
-  return (
-    trackName: trackName,
-    artistName: artistName,
-    query: query.isEmpty ? cleanedTitle : query,
-  );
-}
-
-abstract class LyricsRepository {
-  Future<SyncedLyrics?> fetchSyncedLyrics({
-    required String videoId,
-    required String title,
-    String channelName = '',
-    int durationSec = 0,
-  });
-}
+export 'karalyr_client.dart' show KaralyrClient, CompositeLyricsRepository;
+export 'lyrics_models.dart';
 
 /// Lightweight HTTP client for LRCLIB (`https://lrclib.net/api/*`) with a
 /// bounded 30-entry in-memory LRU cache keyed by YouTube `videoId`.
+///
+/// Supports standard LRC, Enhanced LRC (`<mm:ss.xx>`), and LRCLIB `lyricsfile`
+/// YAML word-synced payloads.
 class LrcLibClient implements LyricsRepository {
   LrcLibClient({
     http.Client? client,
@@ -315,6 +124,15 @@ class LrcLibClient implements LyricsRepository {
     );
   }
 
+  bool _recordHasWordSyncHint(Map<String, dynamic> record) {
+    if (record['hasWordSync'] == true) return true;
+    final String? lyricsFile = record['lyricsfile'] as String?;
+    if (lyricsFile != null && lyricsFile.contains('words:')) return true;
+    final String? rawSynced = record['syncedLyrics'] as String?;
+    if (rawSynced != null && rawSynced.contains('<')) return true;
+    return false;
+  }
+
   Future<SyncedLyrics?> _trySearch({
     required String query,
     required String fallbackTrackName,
@@ -337,24 +155,59 @@ class LrcLibClient implements LyricsRepository {
 
     Map<String, dynamic>? bestRecord;
     double bestDurationDelta = double.infinity;
+    bool bestIsWordSynced = false;
 
     for (final dynamic item in decoded) {
       if (item is! Map<String, dynamic>) continue;
       final String? rawSynced = item['syncedLyrics'] as String?;
-      if (rawSynced == null || rawSynced.trim().isEmpty) continue;
+      final String? rawLyricsFile = item['lyricsfile'] as String?;
+      final bool hasSynced = rawSynced != null && rawSynced.trim().isNotEmpty;
+      final bool hasLyricsFile =
+          rawLyricsFile != null && rawLyricsFile.trim().isNotEmpty;
+      if (!hasSynced && !hasLyricsFile) continue;
+
+      final bool isWordSynced = _recordHasWordSyncHint(item);
 
       if (durationSec <= 0) {
-        bestRecord = item;
-        break;
+        if (isWordSynced) {
+          bestRecord = item;
+          bestIsWordSynced = true;
+          break;
+        }
+        bestRecord ??= item;
+        continue;
       }
 
       final num? candidateDuration = item['duration'] as num?;
       final double delta = candidateDuration == null
           ? double.maxFinite
           : (candidateDuration.toDouble() - durationSec).abs();
-      if (bestRecord == null || delta < bestDurationDelta) {
+
+      final bool betterMatch;
+      if (bestRecord == null) {
+        betterMatch = true;
+      } else if (isWordSynced && !bestIsWordSynced && delta <= 2.0) {
+        betterMatch = true;
+      } else if (isWordSynced &&
+          !bestIsWordSynced &&
+          delta < bestDurationDelta) {
+        betterMatch = true;
+      } else if (!isWordSynced &&
+          bestIsWordSynced &&
+          bestDurationDelta <= 2.0) {
+        betterMatch = false;
+      } else if (delta < bestDurationDelta) {
+        // When switching to a word-synced candidate earlier, only replace it
+        // with a line-synced candidate if the word-synced one was > 2s off.
+        betterMatch = isWordSynced || !bestIsWordSynced || bestDurationDelta > 2.0;
+      } else {
+        betterMatch = false;
+      }
+
+      if (betterMatch) {
         bestRecord = item;
         bestDurationDelta = delta;
+        bestIsWordSynced = isWordSynced;
       }
     }
 
@@ -371,16 +224,30 @@ class LrcLibClient implements LyricsRepository {
     required String fallbackTrackName,
     required String fallbackArtistName,
   }) {
+    final String trackName =
+        (record['trackName'] as String?)?.trim() ?? fallbackTrackName;
+    final String artistName =
+        (record['artistName'] as String?)?.trim() ?? fallbackArtistName;
+
+    // Prefer LRCLIB lyricsfile YAML when it provides true word-level timing.
+    final String? rawLyricsFile = record['lyricsfile'] as String?;
+    if (rawLyricsFile != null && rawLyricsFile.trim().isNotEmpty) {
+      final List<LyricLine> yamlLines = parseLyricsFile(rawLyricsFile);
+      if (yamlLines.any((LyricLine l) => l.hasWordTimings)) {
+        return SyncedLyrics(
+          trackName: trackName.isEmpty ? fallbackTrackName : trackName,
+          artistName: artistName.isEmpty ? fallbackArtistName : artistName,
+          lines: yamlLines,
+          granularity: LyricsTimingGranularity.wordSynced,
+        );
+      }
+    }
+
     final String? rawSynced = record['syncedLyrics'] as String?;
     if (rawSynced == null || rawSynced.trim().isEmpty) return null;
 
     final List<LyricLine> lines = parseLrc(rawSynced);
     if (lines.isEmpty) return null;
-
-    final String trackName =
-        (record['trackName'] as String?)?.trim() ?? fallbackTrackName;
-    final String artistName =
-        (record['artistName'] as String?)?.trim() ?? fallbackArtistName;
 
     return SyncedLyrics(
       trackName: trackName.isEmpty ? fallbackTrackName : trackName,
@@ -397,7 +264,16 @@ class LrcLibClient implements LyricsRepository {
 }
 
 final lyricsRepositoryProvider = Provider<LyricsRepository>((Ref ref) {
-  final LrcLibClient client = LrcLibClient();
-  ref.onDispose(client.dispose);
-  return client;
+  final KaralyrClient karalyr = KaralyrClient();
+  final LrcLibClient lrclib = LrcLibClient();
+  final CompositeLyricsRepository composite = CompositeLyricsRepository(
+    primaryWordSync: karalyr,
+    fallback: lrclib,
+    onDispose: () {
+      karalyr.dispose();
+      lrclib.dispose();
+    },
+  );
+  ref.onDispose(composite.dispose);
+  return composite;
 });

@@ -534,4 +534,48 @@ void main() {
 
     await tester.pump(const Duration(seconds: 3));
   });
+
+  testWidgets(
+      'Appearance pane cycles Lyrics Highlight mode without overflow at 1.20x UI scale',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    await container.read(appSettingsProvider.notifier).setUiScale(1.20);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(find.text('Lyrics Highlight'));
+    await tester.pump();
+    expect(find.text('Karaoke Sweep'), findsWidgets);
+
+    final Finder styleIncrement = find
+        .descendant(
+          of: find.ancestor(
+            of: find.text('Style'),
+            matching: find.byWidgetPredicate(
+              (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+            ),
+          ),
+          matching: find.byIcon(Icons.chevron_right),
+        );
+    await tester.ensureVisible(styleIncrement);
+    await tester.tap(styleIncrement);
+    await tester.pump();
+    expect(
+      container.read(appSettingsProvider).lyricsHighlightMode,
+      equals(LyricsHighlightMode.word),
+    );
+    expect(find.text('Word Highlight'), findsWidgets);
+
+    await tester.tap(styleIncrement);
+    await tester.pump();
+    expect(
+      container.read(appSettingsProvider).lyricsHighlightMode,
+      equals(LyricsHighlightMode.line),
+    );
+    expect(find.text('Line Only'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    assertNoBlurOrOpacity();
+  });
 }

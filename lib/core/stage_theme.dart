@@ -110,6 +110,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     required this.textMuted,
     required this.lyricsOverlayBg,
     required this.lyricsActiveColor,
+    required this.lyricsUnsungColor,
     required this.lyricsNextColor,
   });
 
@@ -154,6 +155,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
   final Color textMuted;
   final Color lyricsOverlayBg;
   final Color lyricsActiveColor;
+  final Color lyricsUnsungColor;
   final Color lyricsNextColor;
 
   /// Default palette matching `lib/core/constants.dart` pixel-for-pixel.
@@ -199,6 +201,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     textMuted: kTextMuted,
     lyricsOverlayBg: kLyricsOverlayBg,
     lyricsActiveColor: kLyricsActiveColor,
+    lyricsUnsungColor: kLyricsUnsungColor,
     lyricsNextColor: kLyricsNextColor,
   );
 
@@ -245,6 +248,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     textMuted: Color(0xFFA3937D),
     lyricsOverlayBg: kLyricsOverlayBg,
     lyricsActiveColor: Color(0xFFFFD166),
+    lyricsUnsungColor: Color(0xD9FFF8EC),
     lyricsNextColor: Color(0xFFE5D7C1),
   );
 
@@ -291,6 +295,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     textMuted: Color(0xFF9B8BB8),
     lyricsOverlayBg: kLyricsOverlayBg,
     lyricsActiveColor: Color(0xFFFF70B8),
+    lyricsUnsungColor: Color(0xD9F9F4FF),
     lyricsNextColor: Color(0xFFDDD2F0),
   );
 
@@ -338,6 +343,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     textMuted: Color(0xFF475569),
     lyricsOverlayBg: kLyricsOverlayBg,
     lyricsActiveColor: Color(0xFFFFD54F),
+    lyricsUnsungColor: Color(0xE0FFFFFF),
     lyricsNextColor: Color(0xFFE2E8F0),
   );
 
@@ -423,6 +429,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
     Color? textMuted,
     Color? lyricsOverlayBg,
     Color? lyricsActiveColor,
+    Color? lyricsUnsungColor,
     Color? lyricsNextColor,
   }) {
     return StageTheme(
@@ -469,6 +476,7 @@ class StageTheme extends ThemeExtension<StageTheme> {
       textMuted: textMuted ?? this.textMuted,
       lyricsOverlayBg: lyricsOverlayBg ?? this.lyricsOverlayBg,
       lyricsActiveColor: lyricsActiveColor ?? this.lyricsActiveColor,
+      lyricsUnsungColor: lyricsUnsungColor ?? this.lyricsUnsungColor,
       lyricsNextColor: lyricsNextColor ?? this.lyricsNextColor,
     );
   }
@@ -533,6 +541,8 @@ class StageTheme extends ThemeExtension<StageTheme> {
       lyricsOverlayBg: Color.lerp(lyricsOverlayBg, other.lyricsOverlayBg, t)!,
       lyricsActiveColor:
           Color.lerp(lyricsActiveColor, other.lyricsActiveColor, t)!,
+      lyricsUnsungColor:
+          Color.lerp(lyricsUnsungColor, other.lyricsUnsungColor, t)!,
       lyricsNextColor: Color.lerp(lyricsNextColor, other.lyricsNextColor, t)!,
     );
   }

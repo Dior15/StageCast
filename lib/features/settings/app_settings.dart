@@ -8,6 +8,31 @@ const List<double> kLyricsScalePresets = <double>[0.85, 1.0, 1.15, 1.30];
 const List<int> kHudAutoHideOptions = <int>[3, 5, 8, 12, 0];
 const List<int> kRemoteServerPortOptions = <int>[8080, 8081, 8888, 9000];
 
+/// Highlight style used by `LyricsOverlay` during active playback.
+enum LyricsHighlightMode {
+  sweep(key: 'sweep', label: 'Karaoke Sweep'),
+  word(key: 'word', label: 'Word Highlight'),
+  line(key: 'line', label: 'Line Only');
+
+  const LyricsHighlightMode({
+    required this.key,
+    required this.label,
+  });
+
+  final String key;
+  final String label;
+
+  static LyricsHighlightMode fromKey(String? raw) {
+    final String normalized = raw?.trim().toLowerCase() ?? '';
+    for (final LyricsHighlightMode mode in LyricsHighlightMode.values) {
+      if (mode.key == normalized || mode.name.toLowerCase() == normalized) {
+        return mode;
+      }
+    }
+    return LyricsHighlightMode.sweep;
+  }
+}
+
 /// Formats a UI or lyrics scale factor as a percentage (e.g. `100%`).
 String formatScalePercent(double scale) => '${(scale * 100).round()}%';
 
@@ -47,6 +72,7 @@ class AppSettings {
     this.themeId = StageThemeId.midnightLounge,
     this.uiScale = 1.0,
     this.lyricsTextScale = 1.0,
+    this.lyricsHighlightMode = LyricsHighlightMode.sweep,
     this.hudAutoHideSeconds = 3,
     this.remoteServerEnabled = true,
     this.remoteServerPort = kRemoteServerPort,
@@ -63,6 +89,7 @@ class AppSettings {
   final StageThemeId themeId;
   final double uiScale;
   final double lyricsTextScale;
+  final LyricsHighlightMode lyricsHighlightMode;
   final int hudAutoHideSeconds;
   final bool remoteServerEnabled;
   final int remoteServerPort;
@@ -82,6 +109,7 @@ class AppSettings {
     StageThemeId? themeId,
     double? uiScale,
     double? lyricsTextScale,
+    LyricsHighlightMode? lyricsHighlightMode,
     int? hudAutoHideSeconds,
     bool? remoteServerEnabled,
     int? remoteServerPort,
@@ -104,6 +132,7 @@ class AppSettings {
               this.lyricsTextScale,
             )
           : this.lyricsTextScale,
+      lyricsHighlightMode: lyricsHighlightMode ?? this.lyricsHighlightMode,
       hudAutoHideSeconds: hudAutoHideSeconds != null
           ? _snapToAllowedInt(
               hudAutoHideSeconds,
@@ -136,6 +165,7 @@ class AppSettings {
         'themeId': themeId.key,
         'uiScale': uiScale,
         'lyricsTextScale': lyricsTextScale,
+        'lyricsHighlightMode': lyricsHighlightMode.key,
         'hudAutoHideSeconds': hudAutoHideSeconds,
         'remoteServerEnabled': remoteServerEnabled,
         'remoteServerPort': remoteServerPort,
@@ -166,6 +196,10 @@ class AppSettings {
           )
         : 1.0;
 
+    final Object? rawLyricsMode = json['lyricsHighlightMode'];
+    final LyricsHighlightMode lyricsHighlightMode =
+        LyricsHighlightMode.fromKey(rawLyricsMode is String ? rawLyricsMode : null);
+
     final Object? rawHudSeconds = json['hudAutoHideSeconds'];
     final int hudAutoHideSeconds = rawHudSeconds is num
         ? _snapToAllowedInt(rawHudSeconds.round(), kHudAutoHideOptions, 3)
@@ -188,6 +222,7 @@ class AppSettings {
       themeId: themeId,
       uiScale: uiScale,
       lyricsTextScale: lyricsTextScale,
+      lyricsHighlightMode: lyricsHighlightMode,
       hudAutoHideSeconds: hudAutoHideSeconds,
       remoteServerEnabled: json['remoteServerEnabled'] is bool
           ? json['remoteServerEnabled']! as bool
@@ -219,6 +254,7 @@ class AppSettings {
         other.themeId == themeId &&
         other.uiScale == uiScale &&
         other.lyricsTextScale == lyricsTextScale &&
+        other.lyricsHighlightMode == lyricsHighlightMode &&
         other.hudAutoHideSeconds == hudAutoHideSeconds &&
         other.remoteServerEnabled == remoteServerEnabled &&
         other.remoteServerPort == remoteServerPort &&
@@ -235,6 +271,7 @@ class AppSettings {
         themeId,
         uiScale,
         lyricsTextScale,
+        lyricsHighlightMode,
         hudAutoHideSeconds,
         remoteServerEnabled,
         remoteServerPort,

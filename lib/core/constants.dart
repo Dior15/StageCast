@@ -77,8 +77,10 @@ const Color kTextMuted = Color(0xFF8492A8);
 /// Synced LRCLIB lyrics overlay palette and tick cadence (no blur/Opacity).
 const Color kLyricsOverlayBg = Color(0xB3000000);
 const Color kLyricsActiveColor = Color(0xFFFFD54F);
+const Color kLyricsUnsungColor = Color(0xD9FFFFFF);
 const Color kLyricsNextColor = Color(0xFFC5D0E0);
 const Duration kLyricsSyncInterval = Duration(milliseconds: 100);
+const Duration kLyricsSweepTickInterval = Duration(milliseconds: 33);
 
 /// Formats a semitone transposition offset for TV HUD displays.
 String formatSemitones(int semitones) {

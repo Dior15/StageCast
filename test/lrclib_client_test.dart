@@ -200,5 +200,131 @@ void main() {
       );
       expect(requestCount, equals(2));
     });
+
+    test('parses lyricsfile YAML word timings and prefers hasWordSync in search',
+        () async {
+      const String lyricsFile = '''
+version: "1.0"
+metadata:
+  title: Still Alive
+lines:
+  - text: This was a triumph.
+    words:
+      - text: "This "
+        start_ms: 290
+      - text: "was "
+        start_ms: 550
+      - text: "a "
+        start_ms: 700
+      - text: "triumph."
+        start_ms: 1020
+        end_ms: 1650
+''';
+
+      final MockClient mock = MockClient((http.Request req) async {
+        if (req.url.path == '/api/get') {
+          return http.Response('Not found', 404);
+        }
+        return http.Response(
+          jsonEncode(<Map<String, Object?>>[
+            <String, Object?>{
+              'trackName': 'Still Alive',
+              'artistName': 'Aperture',
+              'duration': 176,
+              'syncedLyrics': '[00:00.29]This was a triumph.',
+              'hasWordSync': false,
+            },
+            <String, Object?>{
+              'trackName': 'Still Alive',
+              'artistName': 'Aperture',
+              'duration': 177,
+              'hasWordSync': true,
+              'lyricsfile': lyricsFile,
+            },
+          ]),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        );
+      });
+
+      final LrcLibClient client = LrcLibClient(client: mock);
+      final SyncedLyrics? lyrics = await client.fetchSyncedLyrics(
+        videoId: 'yt-sa',
+        title: 'Aperture - Still Alive',
+        durationSec: 176,
+      );
+
+      expect(lyrics, isNotNull);
+      expect(lyrics!.granularity, equals(LyricsTimingGranularity.wordSynced));
+      expect(lyrics.lines.length, equals(1));
+      expect(lyrics.lines.first.timestampMs, equals(290));
+      expect(lyrics.lines.first.endTimestampMs, equals(1650));
+      expect(lyrics.lines.first.words.length, equals(4));
+      expect(
+        lyrics.lines.first.words.map((LyricWord w) => w.text).join(),
+        equals('This was a triumph.'),
+      );
+      expect(lyrics.lines.first.words[0].endMs, equals(550));
+      expect(lyrics.lines.first.words[3].endMs, equals(1650));
+    });
+  });
+
+  group('Enhanced LRC & word estimation', () {
+    test('parses inline word/syllable tags, offset, trailing end tag, and chorus shift',
+        () {
+      const String elrc = '''
+[offset:200]
+[00:01.00][00:10.00]<00:01.00>Me<00:01.20>mo<00:01.40>ries <00:01.80>stay<00:02.30>
+[00:03.00]Plain line
+''';
+
+      final List<LyricLine> lines = parseLrc(elrc);
+      expect(lines.length, equals(3));
+
+      expect(lines[0].timestampMs, equals(1200));
+      expect(lines[0].text, equals('Memories stay'));
+      expect(lines[0].hasWordTimings, isTrue);
+      expect(lines[0].words.length, equals(4));
+      expect(lines[0].words[0].startMs, equals(1200));
+      expect(lines[0].words[0].endMs, equals(1400));
+      expect(lines[0].words[3].startMs, equals(2000));
+      expect(lines[0].words[3].endMs, equals(2500));
+      expect(lines[0].endTimestampMs, equals(2500));
+
+      expect(lines[1].timestampMs, equals(3200));
+      expect(lines[1].hasWordTimings, isFalse);
+
+      // Repeated chorus shifted by +9000 ms (10200 - 1200).
+      expect(lines[2].timestampMs, equals(10200));
+      expect(lines[2].words[0].startMs, equals(10200));
+      expect(lines[2].words[3].endMs, equals(11500));
+    });
+
+    test('estimates syllable-weighted word spans and clamps long breaks', () {
+      const List<LyricLine> lines = <LyricLine>[
+        LyricLine(timestampMs: 1000, text: 'I believe, tomorrow!'),
+        LyricLine(timestampMs: 25000, text: 'Next verse'),
+      ];
+
+      final List<LyricWord> words = estimateWordsForLine(lines, 0);
+      expect(words.length, equals(3));
+      expect(
+        words.map((LyricWord w) => w.text).join(),
+        equals('I believe, tomorrow!'),
+      );
+      expect(words.first.startMs, equals(1000));
+      // Clamped to max(1800, 3 * 750) = 2250 ms instead of stretching to 25000.
+      expect(words.last.endMs, equals(3250));
+      // Longer syllable/punctuation tokens receive longer duration than "I ".
+      final int firstDur = words[0].endMs - words[0].startMs;
+      final int thirdDur = words[2].endMs - words[2].startMs;
+      expect(thirdDur, greaterThan(firstDur));
+
+      // Monotonic non-overlapping spans.
+      for (int i = 1; i < words.length; i++) {
+        expect(words[i].startMs, equals(words[i - 1].endMs));
+        expect(words[i].endMs, greaterThanOrEqualTo(words[i].startMs));
+      }
+    });
   });
 }

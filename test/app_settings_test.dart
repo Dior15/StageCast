@@ -12,6 +12,7 @@ void main() {
     expect(defaults.themeId, equals(StageThemeId.midnightLounge));
     expect(defaults.uiScale, equals(1.0));
     expect(defaults.lyricsTextScale, equals(1.0));
+    expect(defaults.lyricsHighlightMode, equals(LyricsHighlightMode.sweep));
     expect(defaults.hudAutoHideSeconds, equals(3));
     expect(defaults.hudAutoHideDuration, equals(const Duration(seconds: 3)));
     expect(defaults.remoteServerEnabled, isTrue);
@@ -29,6 +30,7 @@ void main() {
       themeId: StageThemeId.daylightStudio,
       uiScale: 1.20,
       lyricsTextScale: 1.30,
+      lyricsHighlightMode: LyricsHighlightMode.word,
       hudAutoHideSeconds: 0,
       remoteServerEnabled: false,
       remoteServerPort: 8888,
@@ -51,6 +53,7 @@ void main() {
       'themeId': 'unknown_theme',
       'uiScale': 9.5,
       'lyricsTextScale': 0.2,
+      'lyricsHighlightMode': 'invalid_mode',
       'hudAutoHideSeconds': 999,
       'remoteServerEnabled': 'yes',
       'remoteServerPort': 1234,
@@ -65,6 +68,7 @@ void main() {
     expect(restored.themeId, equals(StageThemeId.midnightLounge));
     expect(restored.uiScale, equals(1.20));
     expect(restored.lyricsTextScale, equals(0.85));
+    expect(restored.lyricsHighlightMode, equals(LyricsHighlightMode.sweep));
     expect(restored.hudAutoHideSeconds, equals(3));
     expect(restored.remoteServerEnabled, isTrue);
     expect(restored.remoteServerPort, equals(8080));
@@ -91,6 +95,7 @@ void main() {
     await controller.setTheme(StageThemeId.goldenStage);
     await controller.stepUiScale(1);
     await controller.stepLyricsTextScale(1);
+    await controller.stepLyricsHighlightMode(1);
     await controller.setHudAutoHideSeconds(0);
     await controller.setPreloadNextTrackEnabled(false);
 
@@ -107,6 +112,7 @@ void main() {
     expect(hydrated.themeId, equals(StageThemeId.goldenStage));
     expect(hydrated.uiScale, equals(1.10));
     expect(hydrated.lyricsTextScale, equals(1.15));
+    expect(hydrated.lyricsHighlightMode, equals(LyricsHighlightMode.word));
     expect(hydrated.hudAutoHideSeconds, equals(0));
     expect(hydrated.preloadNextTrackEnabled, isFalse);
   });

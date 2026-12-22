@@ -7,6 +7,7 @@ import '../../core/stage_theme.dart';
 import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
 import '../../core/tv_stepper_pill.dart';
+import '../../data/lyrics/lrclib_client.dart';
 import 'queue_controller.dart';
 
 enum StageDrawerTab { queue, keyTempo, audio }
@@ -897,7 +898,10 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                             : state.isLoadingLyrics
                                 ? 'Searching lyrics...'
                                 : state.lyricsAvailable
-                                    ? 'Synced lyrics loaded'
+                                    ? (state.activeLyrics?.granularity ==
+                                            LyricsTimingGranularity.wordSynced
+                                        ? 'Word-synced lyrics loaded'
+                                        : 'Synced lyrics loaded')
                                     : 'No synced lyrics',
                         style: TextStyle(
                           color: theme.textMuted,

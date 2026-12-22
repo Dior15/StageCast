@@ -570,16 +570,39 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Text(
-                      'Sing out loud tonight',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: theme.lyricsActiveColor,
-                        fontSize: 16 * settings.lyricsTextScale,
-                        fontWeight: FontWeight.w800,
+                    if (settings.lyricsHighlightMode ==
+                        LyricsHighlightMode.line)
+                      Text(
+                        'Sing out loud tonight',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.lyricsActiveColor,
+                          fontSize: 16 * settings.lyricsTextScale,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      )
+                    else
+                      Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            TextSpan(
+                              text: 'Sing out ',
+                              style: TextStyle(color: theme.lyricsActiveColor),
+                            ),
+                            TextSpan(
+                              text: 'loud tonight',
+                              style: TextStyle(color: theme.lyricsUnsungColor),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16 * settings.lyricsTextScale,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
-                    ),
                     Text(
                       'Next lyric preview line',
                       maxLines: 1,
@@ -608,6 +631,48 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 onReset: () {
                   unawaited(controller.setLyricsTextScale(1.0));
                   widget.onToast('Lyrics Size: 100%');
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Lyrics highlight mode stepper
+        _SettingCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _SettingHeader(
+                title: 'Lyrics Highlight',
+                subtitle: 'Choose smooth sweep, word-by-word, or full line',
+                valueText: settings.lyricsHighlightMode.label,
+                highlighted:
+                    settings.lyricsHighlightMode != LyricsHighlightMode.sweep,
+              ),
+              const SizedBox(height: 10),
+              TvStepperPill(
+                label: 'Style',
+                valueText: settings.lyricsHighlightMode.label,
+                icon: Icons.gradient_rounded,
+                isModified:
+                    settings.lyricsHighlightMode != LyricsHighlightMode.sweep,
+                canDecrement: settings.lyricsHighlightMode.index > 0,
+                canIncrement: settings.lyricsHighlightMode.index <
+                    LyricsHighlightMode.values.length - 1,
+                directHorizontalStep: true,
+                expand: true,
+                onDecrement: () =>
+                    unawaited(controller.stepLyricsHighlightMode(-1)),
+                onIncrement: () =>
+                    unawaited(controller.stepLyricsHighlightMode(1)),
+                onReset: () {
+                  unawaited(
+                    controller.setLyricsHighlightMode(
+                      LyricsHighlightMode.sweep,
+                    ),
+                  );
+                  widget.onToast('Lyrics Highlight: Karaoke Sweep');
                 },
               ),
             ],

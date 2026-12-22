@@ -68,6 +68,19 @@ class SettingsController extends Notifier<AppSettings> {
     return setLyricsTextScale(kLyricsScalePresets[nextIdx]);
   }
 
+  Future<void> setLyricsHighlightMode(LyricsHighlightMode mode) {
+    if (state.lyricsHighlightMode == mode) return Future<void>.value();
+    return _persist(state.copyWith(lyricsHighlightMode: mode));
+  }
+
+  Future<void> stepLyricsHighlightMode(int deltaIndex) {
+    const List<LyricsHighlightMode> modes = LyricsHighlightMode.values;
+    final int idx = modes.indexOf(state.lyricsHighlightMode);
+    final int baseIdx = idx == -1 ? 0 : idx;
+    final int nextIdx = (baseIdx + deltaIndex).clamp(0, modes.length - 1);
+    return setLyricsHighlightMode(modes[nextIdx]);
+  }
+
   Future<void> setHudAutoHideSeconds(int seconds) {
     final AppSettings next = state.copyWith(hudAutoHideSeconds: seconds);
     if (next.hudAutoHideSeconds == state.hudAutoHideSeconds) {

@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -24,12 +25,47 @@ const List<String> _kAllowedCaptionHostSuffixes = <String>[
 final RegExp _kCueTimePattern = RegExp(
   r'(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,3})',
 );
+final RegExp _kVttInlineTimestampPattern = RegExp(
+  r'<(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{1,3})>',
+);
 final RegExp _kTimedTextXmlPattern = RegExp(
-  r'<text\b[^>]*\bstart="([0-9.]+)"[^>]*>([\s\S]*?)</text>',
+  r'<text\b([^>]*)>([\s\S]*?)</text>',
+  caseSensitive: false,
+);
+final RegExp _kSrv3ParagraphPattern = RegExp(
+  r'<p\b([^>]*\bt="\d+"[^>]*)>([\s\S]*?)</p>',
+  caseSensitive: false,
+);
+final RegExp _kSrv3SpanPattern = RegExp(
+  r'<(s|span)\b([^>]*)>([\s\S]*?)</\1>',
   caseSensitive: false,
 );
 final RegExp _kTtmlParagraphPattern = RegExp(
-  r'<p\b[^>]*\bbegin="([^"]+)"[^>]*>([\s\S]*?)</p>',
+  r'<p\b([^>]*)>([\s\S]*?)</p>',
+  caseSensitive: false,
+);
+final RegExp _kStartAttrPattern = RegExp(
+  r'\bstart="([0-9.]+)"',
+  caseSensitive: false,
+);
+final RegExp _kDurAttrPattern = RegExp(
+  r'\bdur="([0-9.]+)"',
+  caseSensitive: false,
+);
+final RegExp _kBeginAttrPattern = RegExp(
+  r'\bbegin="([^"]+)"',
+  caseSensitive: false,
+);
+final RegExp _kEndAttrPattern = RegExp(
+  r'\bend="([^"]+)"',
+  caseSensitive: false,
+);
+final RegExp _kTAttrPattern = RegExp(
+  r'\bt="(\d+)"',
+  caseSensitive: false,
+);
+final RegExp _kDAttrPattern = RegExp(
+  r'\bd="(\d+)"',
   caseSensitive: false,
 );
 final RegExp _kHtmlTagPattern = RegExp(r'<[^>]+>');
@@ -65,7 +101,7 @@ bool _isAllowedCaptionUri(Uri uri) {
 /// 1. Only considers HTTPS URLs on allowlisted YouTube/Google hosts.
 /// 2. Prefer manual (non-auto-generated) captions over auto-generated ones.
 /// 3. Prefer English (`en*`) when available.
-/// 4. Prefer supported formats (`vtt`, `srt`, `ttml`, `xml`, `srv1`, `srv3`).
+/// 4. Prefer supported formats (`vtt`, `srt`, `srv3`, `ttml`, `json3`, `xml`, `srv1`).
 SubtitleCandidate? selectBestSubtitleTrack(
   List<SubtitleCandidate> subtitles,
 ) {
@@ -88,11 +124,14 @@ SubtitleCandidate? selectBestSubtitleTrack(
         points += 20;
       case 'srt':
         points += 18;
+      case 'srv3':
+        points += 16;
       case 'ttml':
         points += 15;
+      case 'json3':
+        points += 14;
       case 'xml':
       case 'srv1':
-      case 'srv3':
         points += 12;
       default:
         break;
@@ -112,8 +151,9 @@ SubtitleCandidate? selectBestSubtitleTrack(
   return best;
 }
 
-/// Parses YouTube caption payloads (WebVTT, SRT, TTML, or timedtext XML) into
-/// chronologically sorted [LyricLine] entries compatible with [LyricsOverlay].
+/// Parses YouTube caption payloads (WebVTT, SRT, `srv3`, `json3`, TTML, or
+/// timedtext XML) into chronologically sorted [LyricLine] entries preserving
+/// cue end times and per-word timestamps when present.
 ///
 /// Rejects payloads larger than [kMaxCaptionBytes] and caps output at
 /// [kMaxCaptionLines].
@@ -129,11 +169,16 @@ List<LyricLine> parseYouTubeCaptions(
   final String ext = extension.trim().toLowerCase();
   List<LyricLine> lines;
 
-  if (ext == 'vtt' ||
+  if (ext == 'json3' ||
+      (trimmed.startsWith('{') && trimmed.contains('"events"'))) {
+    lines = _parseJson3(trimmed);
+  } else if (ext == 'vtt' ||
       ext == 'srt' ||
       trimmed.startsWith('WEBVTT') ||
       _kCueTimePattern.hasMatch(trimmed)) {
     lines = _parseVttOrSrt(trimmed);
+  } else if (ext == 'srv3' || _kSrv3ParagraphPattern.hasMatch(trimmed)) {
+    lines = _parseSrv3(trimmed);
   } else if (trimmed.contains('<text')) {
     lines = _parseTimedTextXml(trimmed);
   } else if (trimmed.contains('<p')) {
@@ -143,7 +188,9 @@ List<LyricLine> parseYouTubeCaptions(
   }
 
   if (lines.isEmpty) {
-    if (trimmed.contains('<text')) {
+    if (_kSrv3ParagraphPattern.hasMatch(trimmed)) {
+      lines = _parseSrv3(trimmed);
+    } else if (trimmed.contains('<text')) {
       lines = _parseTimedTextXml(trimmed);
     } else if (trimmed.contains('<p')) {
       lines = _parseTtml(trimmed);
@@ -154,10 +201,14 @@ List<LyricLine> parseYouTubeCaptions(
 
   lines.sort((LyricLine a, LyricLine b) => a.timestampMs.compareTo(b.timestampMs));
 
-  // Deduplicate consecutive identical lines (common in rolling auto-captions).
+  // Deduplicate consecutive identical lines (common in rolling auto-captions),
+  // preferring a word-timed entry over a plain cue when text matches.
   final List<LyricLine> deduped = <LyricLine>[];
   for (final LyricLine line in lines) {
     if (deduped.isNotEmpty && deduped.last.text == line.text) {
+      if (deduped.last.words.isEmpty && line.words.isNotEmpty) {
+        deduped[deduped.length - 1] = line;
+      }
       continue;
     }
     deduped.add(line);
@@ -185,6 +236,13 @@ List<LyricLine> _parseVttOrSrt(String raw) {
       seconds: match.group(3),
       millis: match.group(4),
     );
+    final int endMs = _timestampToMs(
+      hours: match.group(5),
+      minutes: match.group(6),
+      seconds: match.group(7),
+      millis: match.group(8),
+    );
+    final int? cueEndMs = endMs > startMs ? endMs : null;
     i++;
 
     final StringBuffer buffer = StringBuffer();
@@ -194,24 +252,317 @@ List<LyricLine> _parseVttOrSrt(String raw) {
       i++;
     }
 
-    final String cleaned = _cleanCaptionText(buffer.toString());
+    final String rawCueBody = buffer.toString();
+    final List<RegExpMatch> inlineMatches =
+        _kVttInlineTimestampPattern.allMatches(rawCueBody).toList(growable: false);
+
+    if (inlineMatches.isNotEmpty) {
+      final LyricLine? wordLine = _buildVttWordTimedLine(
+        rawCueBody: rawCueBody,
+        inlineMatches: inlineMatches,
+        cueStartMs: startMs,
+        cueEndMs: cueEndMs,
+      );
+      if (wordLine != null) {
+        result.add(wordLine);
+        continue;
+      }
+    }
+
+    final String cleaned = _cleanCaptionText(rawCueBody);
     if (cleaned.isNotEmpty) {
-      result.add(LyricLine(timestampMs: startMs, text: cleaned));
+      result.add(
+        LyricLine(
+          timestampMs: startMs,
+          endTimestampMs: cueEndMs,
+          text: cleaned,
+        ),
+      );
     }
   }
   return result;
+}
+
+LyricLine? _buildVttWordTimedLine({
+  required String rawCueBody,
+  required List<RegExpMatch> inlineMatches,
+  required int cueStartMs,
+  required int? cueEndMs,
+}) {
+  final List<({String text, int startMs})> segments =
+      <({String text, int startMs})>[];
+
+  final String head =
+      _cleanCaptionSegment(rawCueBody.substring(0, inlineMatches.first.start));
+  if (head.trim().isNotEmpty) {
+    segments.add((text: head, startMs: cueStartMs));
+  }
+
+  for (int i = 0; i < inlineMatches.length; i++) {
+    final RegExpMatch m = inlineMatches[i];
+    final int tagMs = _timestampToMs(
+      hours: m.group(1),
+      minutes: m.group(2),
+      seconds: m.group(3),
+      millis: m.group(4),
+    );
+    final int nextStart = i + 1 < inlineMatches.length
+        ? inlineMatches[i + 1].start
+        : rawCueBody.length;
+    final String segText =
+        _cleanCaptionSegment(rawCueBody.substring(m.end, nextStart));
+    if (segText.trim().isEmpty) continue;
+    segments.add((text: segText, startMs: tagMs));
+  }
+
+  if (segments.isEmpty) return null;
+
+  final List<LyricWord> words = _finalizeWordSegments(
+    segments,
+    fallbackEndMs: cueEndMs,
+  );
+  if (words.isEmpty) return null;
+
+  final String joinedText = words.map((LyricWord w) => w.text).join();
+  if (joinedText.trim().isEmpty) return null;
+
+  return LyricLine(
+    timestampMs: cueStartMs,
+    endTimestampMs: cueEndMs ?? words.last.endMs,
+    text: joinedText,
+    words: List<LyricWord>.unmodifiable(words),
+  );
+}
+
+List<LyricLine> _parseSrv3(String raw) {
+  final List<LyricLine> result = <LyricLine>[];
+  for (final RegExpMatch match in _kSrv3ParagraphPattern.allMatches(raw)) {
+    if (result.length >= kMaxCaptionLines) break;
+    final String attrs = match.group(1) ?? '';
+    final String inner = match.group(2) ?? '';
+    final int? lineStartMs =
+        int.tryParse(_kTAttrPattern.firstMatch(attrs)?.group(1) ?? '');
+    if (lineStartMs == null || lineStartMs < 0) continue;
+    final int? durMs =
+        int.tryParse(_kDAttrPattern.firstMatch(attrs)?.group(1) ?? '');
+    final int? lineEndMs =
+        (durMs != null && durMs > 0) ? lineStartMs + durMs : null;
+
+    final List<RegExpMatch> spanMatches =
+        _kSrv3SpanPattern.allMatches(inner).toList(growable: false);
+    if (spanMatches.isNotEmpty) {
+      final List<({String text, int startMs})> segments =
+          <({String text, int startMs})>[];
+      for (final RegExpMatch sm in spanMatches) {
+        final String spanAttrs = sm.group(2) ?? '';
+        final int offsetMs =
+            int.tryParse(_kTAttrPattern.firstMatch(spanAttrs)?.group(1) ?? '') ??
+                0;
+        final String segText = _cleanCaptionSegment(sm.group(3) ?? '');
+        if (segText.trim().isEmpty) continue;
+        segments.add((
+          text: segText,
+          startMs: math.max(0, lineStartMs + offsetMs),
+        ));
+      }
+
+      if (segments.isNotEmpty) {
+        final List<LyricWord> words = _finalizeWordSegments(
+          segments,
+          fallbackEndMs: lineEndMs,
+        );
+        final String joinedText = words.map((LyricWord w) => w.text).join();
+        if (joinedText.trim().isNotEmpty) {
+          result.add(
+            LyricLine(
+              timestampMs: lineStartMs,
+              endTimestampMs: lineEndMs ?? words.last.endMs,
+              text: joinedText,
+              words: List<LyricWord>.unmodifiable(words),
+            ),
+          );
+          continue;
+        }
+      }
+    }
+
+    final String cleaned = _cleanCaptionText(inner);
+    if (cleaned.isNotEmpty) {
+      result.add(
+        LyricLine(
+          timestampMs: lineStartMs,
+          endTimestampMs: lineEndMs,
+          text: cleaned,
+        ),
+      );
+    }
+  }
+  return result;
+}
+
+List<LyricLine> _parseJson3(String raw) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (_) {
+    return const <LyricLine>[];
+  }
+  if (decoded is! Map<String, dynamic>) return const <LyricLine>[];
+  final Object? eventsObj = decoded['events'];
+  if (eventsObj is! List<dynamic>) return const <LyricLine>[];
+
+  final List<LyricLine> result = <LyricLine>[];
+  for (final dynamic event in eventsObj) {
+    if (result.length >= kMaxCaptionLines) break;
+    if (event is! Map<String, dynamic>) continue;
+    final num? startNum = event['tStartMs'] as num?;
+    if (startNum == null || !startNum.isFinite || startNum < 0) continue;
+    final int lineStartMs = startNum.round();
+
+    final num? durNum = event['dDurationMs'] as num?;
+    final int? lineEndMs = (durNum != null && durNum.isFinite && durNum > 0)
+        ? lineStartMs + durNum.round()
+        : null;
+
+    final Object? segsObj = event['segs'];
+    if (segsObj is! List<dynamic> || segsObj.isEmpty) continue;
+
+    final List<({String text, int startMs})> segments =
+        <({String text, int startMs})>[];
+    bool hasAnyOffset = false;
+
+    for (final dynamic seg in segsObj) {
+      if (seg is! Map<String, dynamic>) continue;
+      final String? utf8Raw = seg['utf8'] as String?;
+      if (utf8Raw == null) continue;
+      final String cleaned =
+          utf8Raw.replaceAll('\r', ' ').replaceAll('\n', ' ').replaceAll(_kWhitespacePattern, ' ');
+      if (cleaned.trim().isEmpty) continue;
+
+      final num? offsetNum = seg['tOffsetMs'] as num?;
+      final int offsetMs =
+          (offsetNum != null && offsetNum.isFinite && offsetNum >= 0)
+              ? offsetNum.round()
+              : 0;
+      if (offsetNum != null) hasAnyOffset = true;
+      segments.add((text: cleaned, startMs: lineStartMs + offsetMs));
+    }
+
+    if (segments.isEmpty) continue;
+
+    if (hasAnyOffset || segments.length > 1) {
+      final List<LyricWord> words = _finalizeWordSegments(
+        segments,
+        fallbackEndMs: lineEndMs,
+      );
+      final String joinedText = words.map((LyricWord w) => w.text).join();
+      if (joinedText.trim().isNotEmpty) {
+        result.add(
+          LyricLine(
+            timestampMs: lineStartMs,
+            endTimestampMs: lineEndMs ?? words.last.endMs,
+            text: joinedText,
+            words: List<LyricWord>.unmodifiable(words),
+          ),
+        );
+      }
+    } else {
+      final String cleaned = segments.first.text.trim();
+      if (cleaned.isNotEmpty) {
+        result.add(
+          LyricLine(
+            timestampMs: lineStartMs,
+            endTimestampMs: lineEndMs,
+            text: cleaned,
+          ),
+        );
+      }
+    }
+  }
+  return result;
+}
+
+List<LyricWord> _finalizeWordSegments(
+  List<({String text, int startMs})> rawSegments, {
+  required int? fallbackEndMs,
+}) {
+  if (rawSegments.isEmpty) return const <LyricWord>[];
+
+  // Trim outer whitespace while preserving spaces between interior segments.
+  final List<({String text, int startMs})> normalized =
+      <({String text, int startMs})>[];
+  for (final ({String text, int startMs}) seg in rawSegments) {
+    String text = seg.text;
+    if (normalized.isEmpty) {
+      text = text.trimLeft();
+    }
+    if (text.isEmpty) continue;
+    normalized.add((text: text, startMs: seg.startMs));
+  }
+  while (normalized.isNotEmpty) {
+    final ({String text, int startMs}) last = normalized.last;
+    final String trimmedRight = last.text.trimRight();
+    if (trimmedRight.isEmpty) {
+      normalized.removeLast();
+    } else {
+      normalized[normalized.length - 1] = (
+        text: trimmedRight,
+        startMs: last.startMs,
+      );
+      break;
+    }
+  }
+
+  if (normalized.isEmpty) return const <LyricWord>[];
+
+  final List<LyricWord> words = <LyricWord>[];
+  for (int i = 0; i < normalized.length; i++) {
+    final int wordStart = normalized[i].startMs;
+    final int wordEnd;
+    if (i + 1 < normalized.length) {
+      wordEnd = math.max(wordStart, normalized[i + 1].startMs);
+    } else if (fallbackEndMs != null && fallbackEndMs > wordStart) {
+      wordEnd = fallbackEndMs;
+    } else {
+      wordEnd = wordStart + 350;
+    }
+    words.add(
+      LyricWord(
+        text: normalized[i].text,
+        startMs: wordStart,
+        endMs: wordEnd,
+      ),
+    );
+  }
+  return words;
 }
 
 List<LyricLine> _parseTimedTextXml(String raw) {
   final List<LyricLine> result = <LyricLine>[];
   for (final RegExpMatch match in _kTimedTextXmlPattern.allMatches(raw)) {
     if (result.length >= kMaxCaptionLines) break;
-    final double? startSec = double.tryParse(match.group(1) ?? '');
+    final String attrs = match.group(1) ?? '';
+    final double? startSec =
+        double.tryParse(_kStartAttrPattern.firstMatch(attrs)?.group(1) ?? '');
     if (startSec == null || !startSec.isFinite || startSec < 0) continue;
     final int startMs = (startSec * 1000).clamp(0.0, 1073741824.0).round();
+
+    int? endMs;
+    final double? durSec =
+        double.tryParse(_kDurAttrPattern.firstMatch(attrs)?.group(1) ?? '');
+    if (durSec != null && durSec.isFinite && durSec > 0) {
+      endMs = ((startSec + durSec) * 1000).clamp(0.0, 1073741824.0).round();
+    }
+
     final String cleaned = _cleanCaptionText(match.group(2) ?? '');
     if (cleaned.isNotEmpty) {
-      result.add(LyricLine(timestampMs: startMs, text: cleaned));
+      result.add(
+        LyricLine(
+          timestampMs: startMs,
+          endTimestampMs: endMs != null && endMs > startMs ? endMs : null,
+          text: cleaned,
+        ),
+      );
     }
   }
   return result;
@@ -221,11 +572,32 @@ List<LyricLine> _parseTtml(String raw) {
   final List<LyricLine> result = <LyricLine>[];
   for (final RegExpMatch match in _kTtmlParagraphPattern.allMatches(raw)) {
     if (result.length >= kMaxCaptionLines) break;
-    final int? startMs = _parseTtmlTime(match.group(1) ?? '');
+    final String attrs = match.group(1) ?? '';
+    final int? startMs =
+        _parseTtmlTime(_kBeginAttrPattern.firstMatch(attrs)?.group(1) ?? '');
     if (startMs == null) continue;
+
+    int? endMs;
+    final String? endAttr = _kEndAttrPattern.firstMatch(attrs)?.group(1);
+    if (endAttr != null) {
+      endMs = _parseTtmlTime(endAttr);
+    } else {
+      final String? durAttr = _kDurAttrPattern.firstMatch(attrs)?.group(1);
+      final int? durMs = durAttr == null ? null : _parseTtmlTime(durAttr);
+      if (durMs != null && durMs > 0) {
+        endMs = startMs + durMs;
+      }
+    }
+
     final String cleaned = _cleanCaptionText(match.group(2) ?? '');
     if (cleaned.isNotEmpty) {
-      result.add(LyricLine(timestampMs: startMs, text: cleaned));
+      result.add(
+        LyricLine(
+          timestampMs: startMs,
+          endTimestampMs: endMs != null && endMs > startMs ? endMs : null,
+          text: cleaned,
+        ),
+      );
     }
   }
   return result;
@@ -276,7 +648,7 @@ int _timestampToMs({
   return (((h * 60) + m) * 60 + s) * 1000 + ms;
 }
 
-String _cleanCaptionText(String raw) {
+String _cleanCaptionSegment(String raw) {
   String text = raw
       .replaceAll(_kBrTagPattern, ' ')
       .replaceAll(_kHtmlTagPattern, '')
@@ -289,7 +661,11 @@ String _cleanCaptionText(String raw) {
     text = _decodeHtmlEntities(text);
   }
 
-  return text.replaceAll(_kWhitespacePattern, ' ').trim();
+  return text.replaceAll(_kWhitespacePattern, ' ');
+}
+
+String _cleanCaptionText(String raw) {
+  return _cleanCaptionSegment(raw).trim();
 }
 
 String _decodeHtmlEntities(String input) {
@@ -417,7 +793,8 @@ class HttpYouTubeCaptionsRepository implements YouTubeCaptionsRepository {
 
       final http.Request request = http.Request('GET', currentUri)
         ..followRedirects = false
-        ..headers['Accept'] = 'text/vtt, application/xml, text/xml, text/plain';
+        ..headers['Accept'] =
+            'text/vtt, application/xml, text/xml, application/json, text/plain';
 
       final http.StreamedResponse response =
           await _client.send(request).timeout(timeout);

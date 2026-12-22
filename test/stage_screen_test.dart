@@ -11,6 +11,7 @@ import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
+import 'package:stagecast/features/settings/app_settings.dart';
 import 'package:stagecast/features/stage/lyrics_overlay.dart';
 import 'package:stagecast/features/stage/stage_screen.dart';
 import 'package:stagecast/features/stage/transition_banner.dart';
@@ -833,4 +834,161 @@ void main() {
 
     await tester.pump(const Duration(seconds: 6));
   });
+
+  testWidgets(
+      'LyricsOverlay supports sweep, word highlight, 3-dot countdown, and word-synced drawer status',
+      (WidgetTester tester) async {
+    const SyncedLyrics wordLyrics = SyncedLyrics(
+      trackName: 'Word Song',
+      artistName: 'Test Artist',
+      lines: <LyricLine>[
+        LyricLine(
+          timestampMs: 4000,
+          endTimestampMs: 6500,
+          text: 'Sing along now',
+          words: <LyricWord>[
+            LyricWord(text: 'Sing ', startMs: 4000, endMs: 4800),
+            LyricWord(text: 'along ', startMs: 4800, endMs: 5600),
+            LyricWord(text: 'now', startMs: 5600, endMs: 6500),
+          ],
+        ),
+      ],
+    );
+
+    Widget buildHarness(int positionMs, LyricsHighlightMode mode) {
+      return MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Stack(
+            children: <Widget>[
+              LyricsOverlay(
+                lyrics: wordLyrics,
+                isLoading: false,
+                positionMs: positionMs,
+                isPlaying: false,
+                tempo: 1.0,
+                hudVisible: false,
+                highlightMode: mode,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // 3-dot countdown at 2500ms before line (msUntilNext = 1500ms -> 2 lit dots).
+    await tester.pumpWidget(buildHarness(2500, LyricsHighlightMode.sweep));
+    expect(find.text('Sing along now'), findsOneWidget); // next line preview
+    final List<Container> dotContainers = tester
+        .widgetList<Container>(
+          find.descendant(
+            of: find.byType(LyricsOverlay),
+            matching: find.byType(Container),
+          ),
+        )
+        .where((Container c) {
+          final Decoration? d = c.decoration;
+          return d is BoxDecoration && d.shape == BoxShape.circle;
+        })
+        .toList();
+    expect(dotContainers.length, equals(3));
+    expect(
+      (dotContainers[0].decoration! as BoxDecoration).color,
+      equals(kLyricsActiveColor),
+    );
+    expect(
+      (dotContainers[1].decoration! as BoxDecoration).color,
+      equals(kLyricsActiveColor),
+    );
+    expect(
+      (dotContainers[2].decoration! as BoxDecoration).color,
+      isNot(equals(kLyricsActiveColor)),
+    );
+
+    // Sweep mode renders CustomPaint inside RepaintBoundary with zero blur/Opacity.
+    await tester.pumpWidget(buildHarness(4900, LyricsHighlightMode.sweep));
+    expect(
+      find.descendant(
+        of: find.byType(LyricsOverlay),
+        matching: find.byType(CustomPaint),
+      ),
+      findsWidgets,
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+
+    // Word mode colors started words with activeColor and upcoming with unsungColor.
+    await tester.pumpWidget(buildHarness(5000, LyricsHighlightMode.word));
+    final Text richWord = tester.widget<Text>(
+      find
+          .descendant(
+            of: find.byType(LyricsOverlay),
+            matching: find.byType(Text),
+          )
+          .first,
+    );
+    final TextSpan rootSpan = richWord.textSpan! as TextSpan;
+    final List<InlineSpan> spans = rootSpan.children!;
+    expect(spans.length, equals(3));
+    expect((spans[0] as TextSpan).style?.color, equals(kLyricsActiveColor));
+    expect((spans[1] as TextSpan).style?.color, equals(kLyricsActiveColor));
+    expect((spans[2] as TextSpan).style?.color, equals(kLyricsUnsungColor));
+
+    // Drawer displays "Word-synced lyrics loaded" for word-synced lyrics.
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          streamExtractorProvider.overrideWithValue(fakeExtractor),
+          lyricsRepositoryProvider.overrideWithValue(
+            _FixedWordSyncedLyricsRepository(wordLyrics),
+          ),
+          appDatabaseProvider.overrideWithValue(testDb),
+          karaokePlayerControllerProvider.overrideWithValue(player),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Word');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.tap(find.text('Bohemian Rhapsody (Karaoke)'));
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.tap(find.text('Vocal Cut: OFF'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pump();
+    await tester.tap(find.text('Audio & Sync'));
+    await tester.pump();
+    expect(find.text('Word-synced lyrics loaded'), findsOneWidget);
+  });
+}
+
+class _FixedWordSyncedLyricsRepository implements LyricsRepository {
+  const _FixedWordSyncedLyricsRepository(this._lyrics);
+
+  final SyncedLyrics _lyrics;
+
+  @override
+  Future<SyncedLyrics?> fetchSyncedLyrics({
+    required String videoId,
+    required String title,
+    String channelName = '',
+    int durationSec = 0,
+  }) async {
+    return _lyrics;
+  }
 }

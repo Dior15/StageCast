@@ -736,6 +736,7 @@ class _StageScreenState extends ConsumerState<StageScreen> {
                                 tempo: state.playback.tempo,
                                 avSyncOffsetMs: state.playback.avSyncOffsetMs,
                                 textScale: settings.lyricsTextScale,
+                                highlightMode: settings.lyricsHighlightMode,
                                 hudVisible: _hudVisible &&
                                     !_drawerOpen &&
                                     !_searchOpen &&

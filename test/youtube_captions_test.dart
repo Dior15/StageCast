@@ -317,4 +317,104 @@ continues here&#39;s why
       expect(lyrics, isNull);
     });
   });
+
+  group('YouTube caption word-level timestamps & end times', () {
+    test('parses WebVTT inline word timestamps and keeps word-timed duplicate cue',
+        () {
+      const String vtt = '''
+WEBVTT
+
+00:00:01.000 --> 00:00:03.000
+Hello world today
+
+00:00:01.000 --> 00:00:03.000
+Hello<00:00:01.500><c> world</c><00:00:02.200><c> today</c>
+''';
+
+      final List<LyricLine> lines = parseYouTubeCaptions(vtt, extension: 'vtt');
+      expect(lines.length, equals(1));
+      expect(lines[0].timestampMs, equals(1000));
+      expect(lines[0].endTimestampMs, equals(3000));
+      expect(lines[0].hasWordTimings, isTrue);
+      expect(lines[0].text, equals('Hello world today'));
+      expect(lines[0].words.length, equals(3));
+      expect(lines[0].words[0].startMs, equals(1000));
+      expect(lines[0].words[0].endMs, equals(1500));
+      expect(lines[0].words[1].startMs, equals(1500));
+      expect(lines[0].words[1].endMs, equals(2200));
+      expect(lines[0].words[2].startMs, equals(2200));
+      expect(lines[0].words[2].endMs, equals(3000));
+    });
+
+    test('parses srv3 XML <p t d> with <s t> word offsets', () {
+      const String srv3 = '''
+<timedtext format="3">
+  <body>
+    <p t="2000" d="2500">
+      <s>Sing </s>
+      <s t="600">with </s>
+      <s t="1200">me</s>
+    </p>
+  </body>
+</timedtext>
+''';
+
+      final List<LyricLine> lines =
+          parseYouTubeCaptions(srv3, extension: 'srv3');
+      expect(lines.length, equals(1));
+      expect(lines[0].timestampMs, equals(2000));
+      expect(lines[0].endTimestampMs, equals(4500));
+      expect(lines[0].hasWordTimings, isTrue);
+      expect(lines[0].text, equals('Sing with me'));
+      expect(lines[0].words[0].startMs, equals(2000));
+      expect(lines[0].words[0].endMs, equals(2600));
+      expect(lines[0].words[1].startMs, equals(2600));
+      expect(lines[0].words[1].endMs, equals(3200));
+      expect(lines[0].words[2].startMs, equals(3200));
+      expect(lines[0].words[2].endMs, equals(4500));
+    });
+
+    test('parses json3 events and segs with tOffsetMs', () {
+      const String json3 = '''
+{
+  "events": [
+    {
+      "tStartMs": 1000,
+      "dDurationMs": 2000,
+      "segs": [
+        { "utf8": "Hello " },
+        { "utf8": "world ", "tOffsetMs": 500 },
+        { "utf8": "tonight", "tOffsetMs": 1200 }
+      ]
+    },
+    { "tStartMs": 3200, "dDurationMs": 500, "segs": [{ "utf8": "\\n" }] }
+  ]
+}
+''';
+
+      final List<LyricLine> lines =
+          parseYouTubeCaptions(json3, extension: 'json3');
+      expect(lines.length, equals(1));
+      expect(lines[0].timestampMs, equals(1000));
+      expect(lines[0].endTimestampMs, equals(3000));
+      expect(lines[0].hasWordTimings, isTrue);
+      expect(lines[0].text, equals('Hello world tonight'));
+      expect(lines[0].words.length, equals(3));
+      expect(lines[0].words[1].startMs, equals(1500));
+      expect(lines[0].words[2].startMs, equals(2200));
+      expect(lines[0].words[2].endMs, equals(3000));
+    });
+
+    test('extracts dur/end into endTimestampMs for timedtext XML and TTML', () {
+      const String xml = '<transcript><text start="2.5" dur="3.0">Line</text></transcript>';
+      final List<LyricLine> xmlLines =
+          parseYouTubeCaptions(xml, extension: 'xml');
+      expect(xmlLines.first.endTimestampMs, equals(5500));
+
+      const String ttml = '<tt><body><div><p begin="4.0s" end="7.5s">Hello</p></div></body></tt>';
+      final List<LyricLine> ttmlLines =
+          parseYouTubeCaptions(ttml, extension: 'ttml');
+      expect(ttmlLines.first.endTimestampMs, equals(7500));
+    });
+  });
 }

@@ -922,9 +922,14 @@ class StageController extends Notifier<StageState> {
         artistName: track.channelName,
       );
       if (_disposed || generation != _loadGeneration) return;
+      final SyncedLyrics? taggedCaptions = captions == null
+          ? null
+          : (captions.source == LyricsSource.youtubeCaptions
+              ? captions
+              : captions.copyWith(source: LyricsSource.youtubeCaptions));
       state = state.copyWith(
-        activeLyrics: captions,
-        clearActiveLyrics: captions == null,
+        activeLyrics: taggedCaptions,
+        clearActiveLyrics: taggedCaptions == null,
         isLoadingLyrics: false,
       );
     } catch (e, st) {

@@ -68,10 +68,71 @@ final RegExp _kDAttrPattern = RegExp(
   r'\bd="(\d+)"',
   caseSensitive: false,
 );
+/// Minimum silent break duration (ms) before emitting an empty pause marker
+/// so mid-song breaks show ♪ ♪ ♪ + full 3-2-1 countdown without flickering
+/// on short adlib gaps.
+const int _kInstrumentalBreakMinMs = 3500;
+
 final RegExp _kHtmlTagPattern = RegExp(r'<[^>]+>');
 final RegExp _kBrTagPattern = RegExp(r'<br\s*/?>', caseSensitive: false);
 final RegExp _kWhitespacePattern = RegExp(r'\s+');
 final RegExp _kNumericEntityPattern = RegExp(r'&#(x?[0-9a-fA-F]+);');
+final RegExp _kWordCharPattern = RegExp(r'[\p{L}\p{N}]', unicode: true);
+final RegExp _kMusicalSymbolPattern = RegExp(
+  r'[\u2669-\u266C\u{1F3B5}\u{1F3B6}\u{1F3BC}]',
+  unicode: true,
+);
+final RegExp _kChevronMarkerPattern = RegExp(r'>{2,}');
+final RegExp _kLeadingDashPattern = RegExp(r'^[-–—]+\s+');
+final RegExp _kSpeakerPrefixPattern = RegExp(
+  r'^(?:verse|chorus|pre-?chorus|post-?chorus|bridge|intro|outro|hook|refrain|interlude|solo|instrumental|break|rap|ad-?lib|singer|speaker|vocalist|vocals?|lead(?:\s+vocals?)?|back(?:ing|ground)(?:\s+vocals?)?|male(?:\s+(?:singer|vocal|vocals|voice))?|female(?:\s+(?:singer|vocal|vocals|voice))?|man|woman|men|women|crowd|audience|announcer|narrator|voice|both|all|duet|choir)(?:\s+#?\d+)?\s*:\s*',
+  caseSensitive: false,
+);
+final RegExp _kLeadingOrphanPunctPattern = RegExp(r'^[,;:]+\s*');
+final RegExp _kSpaceBeforeAttachPunctPattern = RegExp(r' +([,.!?;:])');
+
+const Set<String> _kAttachPunctuation = <String>{',', '.', '!', '?', ';', ':'};
+
+class _TimedSegment {
+  const _TimedSegment({
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final String text;
+  final int startMs;
+  final int endMs;
+}
+
+class _CleanedWordResult {
+  const _CleanedWordResult({
+    required this.words,
+    required this.text,
+  });
+
+  static const _CleanedWordResult empty = _CleanedWordResult(
+    words: <LyricWord>[],
+    text: '',
+  );
+
+  final List<LyricWord> words;
+  final String text;
+
+  bool get isEmpty => words.isEmpty;
+}
+
+typedef _StrippedCue = ({int startMs, int? endMs});
+
+class _ParsedCaptionResult {
+  const _ParsedCaptionResult({
+    required this.lines,
+    required this.strippedCues,
+  });
+
+  final List<LyricLine> lines;
+  final List<_StrippedCue> strippedCues;
+}
 
 /// Returns true only for HTTPS URLs without userinfo targeting an allowlisted
 /// YouTube/Google caption host (blocks plain HTTP, LAN IPs, and arbitrary hosts).
@@ -167,36 +228,40 @@ List<LyricLine> parseYouTubeCaptions(
   if (trimmed.isEmpty) return const <LyricLine>[];
 
   final String ext = extension.trim().toLowerCase();
-  List<LyricLine> lines;
+  _ParsedCaptionResult parsed;
 
   if (ext == 'json3' ||
       (trimmed.startsWith('{') && trimmed.contains('"events"'))) {
-    lines = _parseJson3(trimmed);
+    parsed = _parseJson3(trimmed);
   } else if (ext == 'vtt' ||
       ext == 'srt' ||
       trimmed.startsWith('WEBVTT') ||
       _kCueTimePattern.hasMatch(trimmed)) {
-    lines = _parseVttOrSrt(trimmed);
+    parsed = _parseVttOrSrt(trimmed);
   } else if (ext == 'srv3' || _kSrv3ParagraphPattern.hasMatch(trimmed)) {
-    lines = _parseSrv3(trimmed);
+    parsed = _parseSrv3(trimmed);
   } else if (trimmed.contains('<text')) {
-    lines = _parseTimedTextXml(trimmed);
+    parsed = _parseTimedTextXml(trimmed);
   } else if (trimmed.contains('<p')) {
-    lines = _parseTtml(trimmed);
+    parsed = _parseTtml(trimmed);
   } else {
-    lines = const <LyricLine>[];
+    parsed = const _ParsedCaptionResult(
+      lines: <LyricLine>[],
+      strippedCues: <_StrippedCue>[],
+    );
   }
 
-  if (lines.isEmpty) {
+  if (parsed.lines.isEmpty && parsed.strippedCues.isEmpty) {
     if (_kSrv3ParagraphPattern.hasMatch(trimmed)) {
-      lines = _parseSrv3(trimmed);
+      parsed = _parseSrv3(trimmed);
     } else if (trimmed.contains('<text')) {
-      lines = _parseTimedTextXml(trimmed);
+      parsed = _parseTimedTextXml(trimmed);
     } else if (trimmed.contains('<p')) {
-      lines = _parseTtml(trimmed);
+      parsed = _parseTtml(trimmed);
     }
   }
 
+  final List<LyricLine> lines = parsed.lines;
   if (lines.isEmpty) return const <LyricLine>[];
 
   lines.sort((LyricLine a, LyricLine b) => a.timestampMs.compareTo(b.timestampMs));
@@ -216,12 +281,59 @@ List<LyricLine> parseYouTubeCaptions(
       break;
     }
   }
-  return List<LyricLine>.unmodifiable(deduped);
+
+  final List<_StrippedCue> strippedCues = parsed.strippedCues;
+  if (strippedCues.isEmpty || deduped.isEmpty) {
+    return List<LyricLine>.unmodifiable(deduped);
+  }
+
+  strippedCues.sort(
+    (_StrippedCue a, _StrippedCue b) => a.startMs.compareTo(b.startMs),
+  );
+
+  final List<LyricLine> finalLines = <LyricLine>[];
+  int scCursor = 0;
+  for (int i = 0; i < deduped.length; i++) {
+    final LyricLine current = deduped[i];
+    finalLines.add(current);
+    if (finalLines.length >= kMaxCaptionLines) {
+      break;
+    }
+
+    while (scCursor < strippedCues.length &&
+        strippedCues[scCursor].startMs <= current.timestampMs) {
+      scCursor++;
+    }
+    if (scCursor >= strippedCues.length) continue;
+
+    final _StrippedCue sc = strippedCues[scCursor];
+    if (i + 1 < deduped.length) {
+      final LyricLine next = deduped[i + 1];
+      if (sc.startMs < next.timestampMs) {
+        final int breakStartMs =
+            math.max(sc.startMs, current.endTimestampMs ?? sc.startMs);
+        if (next.timestampMs - breakStartMs >= _kInstrumentalBreakMinMs &&
+            finalLines.length < kMaxCaptionLines) {
+          finalLines.add(LyricLine(timestampMs: breakStartMs, text: ''));
+        }
+      }
+    } else {
+      final int breakStartMs =
+          math.max(sc.startMs, current.endTimestampMs ?? sc.startMs);
+      if ((sc.endMs == null || sc.endMs! > breakStartMs) &&
+          finalLines.length < kMaxCaptionLines) {
+        finalLines.add(LyricLine(timestampMs: breakStartMs, text: ''));
+      }
+    }
+  }
+
+  return List<LyricLine>.unmodifiable(finalLines);
 }
 
-List<LyricLine> _parseVttOrSrt(String raw) {
+_ParsedCaptionResult _parseVttOrSrt(String raw) {
   final List<String> rows = raw.split(RegExp(r'\r?\n'));
   final List<LyricLine> result = <LyricLine>[];
+  final List<_StrippedCue> strippedCues = <_StrippedCue>[];
 
   int i = 0;
   while (i < rows.length && result.length < kMaxCaptionLines) {
@@ -262,14 +374,17 @@ List<LyricLine> _parseVttOrSrt(String raw) {
         inlineMatches: inlineMatches,
         cueStartMs: startMs,
         cueEndMs: cueEndMs,
+        strippedCues: strippedCues,
       );
       if (wordLine != null) {
         result.add(wordLine);
-        continue;
       }
+      continue;
     }
 
-    final String cleaned = _cleanCaptionText(rawCueBody);
+    final String decoded = _cleanCaptionSegment(rawCueBody).trim();
+    if (decoded.isEmpty) continue;
+    final String cleaned = _cleanDecodedCaptionText(decoded);
     if (cleaned.isNotEmpty) {
       result.add(
         LyricLine(
@@ -278,9 +393,11 @@ List<LyricLine> _parseVttOrSrt(String raw) {
           text: cleaned,
         ),
       );
+    } else {
+      strippedCues.add((startMs: startMs, endMs: cueEndMs));
     }
   }
-  return result;
+  return _ParsedCaptionResult(lines: result, strippedCues: strippedCues);
 }
 
 LyricLine? _buildVttWordTimedLine({
@@ -288,6 +405,7 @@ LyricLine? _buildVttWordTimedLine({
   required List<RegExpMatch> inlineMatches,
   required int cueStartMs,
   required int? cueEndMs,
+  required List<_StrippedCue> strippedCues,
 }) {
   final List<({String text, int startMs})> segments =
       <({String text, int startMs})>[];
@@ -317,25 +435,17 @@ LyricLine? _buildVttWordTimedLine({
 
   if (segments.isEmpty) return null;
 
-  final List<LyricWord> words = _finalizeWordSegments(
+  return _buildWordTimedLine(
     segments,
-    fallbackEndMs: cueEndMs,
-  );
-  if (words.isEmpty) return null;
-
-  final String joinedText = words.map((LyricWord w) => w.text).join();
-  if (joinedText.trim().isEmpty) return null;
-
-  return LyricLine(
-    timestampMs: cueStartMs,
-    endTimestampMs: cueEndMs ?? words.last.endMs,
-    text: joinedText,
-    words: List<LyricWord>.unmodifiable(words),
+    cueStartMs: cueStartMs,
+    cueEndMs: cueEndMs,
+    strippedCues: strippedCues,
   );
 }
 
-List<LyricLine> _parseSrv3(String raw) {
+_ParsedCaptionResult _parseSrv3(String raw) {
   final List<LyricLine> result = <LyricLine>[];
+  final List<_StrippedCue> strippedCues = <_StrippedCue>[];
   for (final RegExpMatch match in _kSrv3ParagraphPattern.allMatches(raw)) {
     if (result.length >= kMaxCaptionLines) break;
     final String attrs = match.group(1) ?? '';
@@ -367,26 +477,22 @@ List<LyricLine> _parseSrv3(String raw) {
       }
 
       if (segments.isNotEmpty) {
-        final List<LyricWord> words = _finalizeWordSegments(
+        final LyricLine? line = _buildWordTimedLine(
           segments,
-          fallbackEndMs: lineEndMs,
+          cueStartMs: lineStartMs,
+          cueEndMs: lineEndMs,
+          strippedCues: strippedCues,
         );
-        final String joinedText = words.map((LyricWord w) => w.text).join();
-        if (joinedText.trim().isNotEmpty) {
-          result.add(
-            LyricLine(
-              timestampMs: lineStartMs,
-              endTimestampMs: lineEndMs ?? words.last.endMs,
-              text: joinedText,
-              words: List<LyricWord>.unmodifiable(words),
-            ),
-          );
-          continue;
+        if (line != null) {
+          result.add(line);
         }
+        continue;
       }
     }
 
-    final String cleaned = _cleanCaptionText(inner);
+    final String decoded = _cleanCaptionSegment(inner).trim();
+    if (decoded.isEmpty) continue;
+    final String cleaned = _cleanDecodedCaptionText(decoded);
     if (cleaned.isNotEmpty) {
       result.add(
         LyricLine(
@@ -395,23 +501,39 @@ List<LyricLine> _parseSrv3(String raw) {
           text: cleaned,
         ),
       );
+    } else {
+      strippedCues.add((startMs: lineStartMs, endMs: lineEndMs));
     }
   }
-  return result;
+  return _ParsedCaptionResult(lines: result, strippedCues: strippedCues);
 }
 
-List<LyricLine> _parseJson3(String raw) {
+_ParsedCaptionResult _parseJson3(String raw) {
   final Object? decoded;
   try {
     decoded = jsonDecode(raw);
   } catch (_) {
-    return const <LyricLine>[];
+    return const _ParsedCaptionResult(
+      lines: <LyricLine>[],
+      strippedCues: <_StrippedCue>[],
+    );
   }
-  if (decoded is! Map<String, dynamic>) return const <LyricLine>[];
+  if (decoded is! Map<String, dynamic>) {
+    return const _ParsedCaptionResult(
+      lines: <LyricLine>[],
+      strippedCues: <_StrippedCue>[],
+    );
+  }
   final Object? eventsObj = decoded['events'];
-  if (eventsObj is! List<dynamic>) return const <LyricLine>[];
+  if (eventsObj is! List<dynamic>) {
+    return const _ParsedCaptionResult(
+      lines: <LyricLine>[],
+      strippedCues: <_StrippedCue>[],
+    );
+  }
 
   final List<LyricLine> result = <LyricLine>[];
+  final List<_StrippedCue> strippedCues = <_StrippedCue>[];
   for (final dynamic event in eventsObj) {
     if (result.length >= kMaxCaptionLines) break;
     if (event is! Map<String, dynamic>) continue;
@@ -435,8 +557,10 @@ List<LyricLine> _parseJson3(String raw) {
       if (seg is! Map<String, dynamic>) continue;
       final String? utf8Raw = seg['utf8'] as String?;
       if (utf8Raw == null) continue;
-      final String cleaned =
-          utf8Raw.replaceAll('\r', ' ').replaceAll('\n', ' ').replaceAll(_kWhitespacePattern, ' ');
+      final String cleaned = utf8Raw
+          .replaceAll('\r', ' ')
+          .replaceAll('\n', ' ')
+          .replaceAll(_kWhitespacePattern, ' ');
       if (cleaned.trim().isEmpty) continue;
 
       final num? offsetNum = seg['tOffsetMs'] as num?;
@@ -451,23 +575,17 @@ List<LyricLine> _parseJson3(String raw) {
     if (segments.isEmpty) continue;
 
     if (hasAnyOffset || segments.length > 1) {
-      final List<LyricWord> words = _finalizeWordSegments(
+      final LyricLine? line = _buildWordTimedLine(
         segments,
-        fallbackEndMs: lineEndMs,
+        cueStartMs: lineStartMs,
+        cueEndMs: lineEndMs,
+        strippedCues: strippedCues,
       );
-      final String joinedText = words.map((LyricWord w) => w.text).join();
-      if (joinedText.trim().isNotEmpty) {
-        result.add(
-          LyricLine(
-            timestampMs: lineStartMs,
-            endTimestampMs: lineEndMs ?? words.last.endMs,
-            text: joinedText,
-            words: List<LyricWord>.unmodifiable(words),
-          ),
-        );
+      if (line != null) {
+        result.add(line);
       }
     } else {
-      final String cleaned = segments.first.text.trim();
+      final String cleaned = _cleanDecodedCaptionText(segments.first.text);
       if (cleaned.isNotEmpty) {
         result.add(
           LyricLine(
@@ -476,69 +594,67 @@ List<LyricLine> _parseJson3(String raw) {
             text: cleaned,
           ),
         );
+      } else {
+        strippedCues.add((startMs: lineStartMs, endMs: lineEndMs));
       }
     }
   }
-  return result;
+  return _ParsedCaptionResult(lines: result, strippedCues: strippedCues);
 }
 
-List<LyricWord> _finalizeWordSegments(
+LyricLine? _buildWordTimedLine(
   List<({String text, int startMs})> rawSegments, {
-  required int? fallbackEndMs,
+  required int cueStartMs,
+  required int? cueEndMs,
+  required List<_StrippedCue> strippedCues,
 }) {
-  if (rawSegments.isEmpty) return const <LyricWord>[];
+  if (rawSegments.isEmpty) return null;
 
-  // Trim outer whitespace while preserving spaces between interior segments.
-  final List<({String text, int startMs})> normalized =
-      <({String text, int startMs})>[];
-  for (final ({String text, int startMs}) seg in rawSegments) {
-    String text = seg.text;
-    if (normalized.isEmpty) {
-      text = text.trimLeft();
-    }
-    if (text.isEmpty) continue;
-    normalized.add((text: text, startMs: seg.startMs));
-  }
-  while (normalized.isNotEmpty) {
-    final ({String text, int startMs}) last = normalized.last;
-    final String trimmedRight = last.text.trimRight();
-    if (trimmedRight.isEmpty) {
-      normalized.removeLast();
-    } else {
-      normalized[normalized.length - 1] = (
-        text: trimmedRight,
-        startMs: last.startMs,
-      );
-      break;
-    }
-  }
-
-  if (normalized.isEmpty) return const <LyricWord>[];
-
-  final List<LyricWord> words = <LyricWord>[];
-  for (int i = 0; i < normalized.length; i++) {
-    final int wordStart = normalized[i].startMs;
+  // Compute each raw segment's [startMs, endMs) BEFORE stripping annotations
+  // so removing trailing adlibs/[Music] never stretches the preceding sung word.
+  final List<_TimedSegment> timedSegments = <_TimedSegment>[];
+  for (int i = 0; i < rawSegments.length; i++) {
+    final int wordStart = rawSegments[i].startMs;
     final int wordEnd;
-    if (i + 1 < normalized.length) {
-      wordEnd = math.max(wordStart, normalized[i + 1].startMs);
-    } else if (fallbackEndMs != null && fallbackEndMs > wordStart) {
-      wordEnd = fallbackEndMs;
+    if (i + 1 < rawSegments.length) {
+      wordEnd = math.max(wordStart, rawSegments[i + 1].startMs);
+    } else if (cueEndMs != null && cueEndMs > wordStart) {
+      wordEnd = cueEndMs;
     } else {
       wordEnd = wordStart + 350;
     }
-    words.add(
-      LyricWord(
-        text: normalized[i].text,
+    timedSegments.add(
+      _TimedSegment(
+        text: rawSegments[i].text,
         startMs: wordStart,
         endMs: wordEnd,
       ),
     );
   }
-  return words;
+
+  final _CleanedWordResult cleaned = _cleanTimedSegments(timedSegments);
+  if (cleaned.isEmpty) {
+    strippedCues.add((startMs: cueStartMs, endMs: cueEndMs));
+    return null;
+  }
+
+  final int effectiveStartMs = cleaned.words.first.startMs;
+  final int effectiveEndMs = cleaned.words.last.endMs;
+  if (effectiveStartMs - cueStartMs >= _kInstrumentalBreakMinMs) {
+    strippedCues.add((startMs: cueStartMs, endMs: effectiveStartMs));
+  }
+
+  return LyricLine(
+    timestampMs: effectiveStartMs,
+    endTimestampMs: effectiveEndMs,
+    text: cleaned.text,
+    words: cleaned.words,
+  );
 }
 
-List<LyricLine> _parseTimedTextXml(String raw) {
+_ParsedCaptionResult _parseTimedTextXml(String raw) {
   final List<LyricLine> result = <LyricLine>[];
+  final List<_StrippedCue> strippedCues = <_StrippedCue>[];
   for (final RegExpMatch match in _kTimedTextXmlPattern.allMatches(raw)) {
     if (result.length >= kMaxCaptionLines) break;
     final String attrs = match.group(1) ?? '';
@@ -553,23 +669,29 @@ List<LyricLine> _parseTimedTextXml(String raw) {
     if (durSec != null && durSec.isFinite && durSec > 0) {
       endMs = ((startSec + durSec) * 1000).clamp(0.0, 1073741824.0).round();
     }
+    final int? cueEndMs = endMs != null && endMs > startMs ? endMs : null;
 
-    final String cleaned = _cleanCaptionText(match.group(2) ?? '');
+    final String decoded = _cleanCaptionSegment(match.group(2) ?? '').trim();
+    if (decoded.isEmpty) continue;
+    final String cleaned = _cleanDecodedCaptionText(decoded);
     if (cleaned.isNotEmpty) {
       result.add(
         LyricLine(
           timestampMs: startMs,
-          endTimestampMs: endMs != null && endMs > startMs ? endMs : null,
+          endTimestampMs: cueEndMs,
           text: cleaned,
         ),
       );
+    } else {
+      strippedCues.add((startMs: startMs, endMs: cueEndMs));
     }
   }
-  return result;
+  return _ParsedCaptionResult(lines: result, strippedCues: strippedCues);
 }
 
-List<LyricLine> _parseTtml(String raw) {
+_ParsedCaptionResult _parseTtml(String raw) {
   final List<LyricLine> result = <LyricLine>[];
+  final List<_StrippedCue> strippedCues = <_StrippedCue>[];
   for (final RegExpMatch match in _kTtmlParagraphPattern.allMatches(raw)) {
     if (result.length >= kMaxCaptionLines) break;
     final String attrs = match.group(1) ?? '';
@@ -588,19 +710,24 @@ List<LyricLine> _parseTtml(String raw) {
         endMs = startMs + durMs;
       }
     }
+    final int? cueEndMs = endMs != null && endMs > startMs ? endMs : null;
 
-    final String cleaned = _cleanCaptionText(match.group(2) ?? '');
+    final String decoded = _cleanCaptionSegment(match.group(2) ?? '').trim();
+    if (decoded.isEmpty) continue;
+    final String cleaned = _cleanDecodedCaptionText(decoded);
     if (cleaned.isNotEmpty) {
       result.add(
         LyricLine(
           timestampMs: startMs,
-          endTimestampMs: endMs != null && endMs > startMs ? endMs : null,
+          endTimestampMs: cueEndMs,
           text: cleaned,
         ),
       );
+    } else {
+      strippedCues.add((startMs: startMs, endMs: cueEndMs));
     }
   }
-  return result;
+  return _ParsedCaptionResult(lines: result, strippedCues: strippedCues);
 }
 
 int? _parseTtmlTime(String raw) {
@@ -648,6 +775,329 @@ int _timestampToMs({
   return (((h * 60) + m) * 60 + s) * 1000 + ms;
 }
 
+int _matchingBracketCloser(int codeUnit) {
+  switch (codeUnit) {
+    case 0x28: // (
+      return 0x29; // )
+    case 0x5B: // [
+      return 0x5D; // ]
+    case 0x7B: // {
+      return 0x7D; // }
+    case 0xFF08: // （
+      return 0xFF09; // ）
+    case 0xFF3B: // ［
+      return 0xFF3D; // ］
+    case 0x3010: // 【
+      return 0x3011; // 】
+    case 0x3014: // 〔
+      return 0x3015; // 〕
+    default:
+      return 0;
+  }
+}
+
+bool _isWordOrAsterisk(String text, int index) {
+  if (text.codeUnitAt(index) == 0x2A) return true;
+  return _kWordCharPattern.hasMatch(text[index]);
+}
+
+({List<bool> removed, bool anyRemoved}) _buildCaptionRemovalMask(String text) {
+  final int len = text.length;
+  final List<bool> removed = List<bool>.filled(len, false);
+  bool anyRemoved = false;
+
+  // Pass 1A: Matched brackets via O(n) stack scanner (handles nested annotations
+  // and leaves unmatched brackets intact so real lyrics aren't truncated).
+  final List<({int index, int closer})> stack = <({int index, int closer})>[];
+  for (int i = 0; i < len; i++) {
+    final int cu = text.codeUnitAt(i);
+    final int closer = _matchingBracketCloser(cu);
+    if (closer != 0) {
+      stack.add((index: i, closer: closer));
+      continue;
+    }
+    if (stack.isEmpty) continue;
+    for (int s = stack.length - 1; s >= 0; s--) {
+      if (stack[s].closer == cu) {
+        final int startIdx = stack[s].index;
+        for (int k = startIdx; k <= i; k++) {
+          removed[k] = true;
+        }
+        anyRemoved = true;
+        stack.removeRange(s, stack.length);
+        break;
+      }
+    }
+  }
+
+  // Pass 1B: Boundary-safe *action* / *sound* cues (preserves censored words
+  // like f*ck, s**t, *** and expressions like 2 * 3 = 6).
+  for (int i = 0; i < len; i++) {
+    if (removed[i] || text.codeUnitAt(i) != 0x2A) continue;
+    final bool validLeft = i == 0 || !_isWordOrAsterisk(text, i - 1);
+    final bool validAfterOpen = i + 1 < len &&
+        !removed[i + 1] &&
+        text[i + 1].trim().isNotEmpty &&
+        text.codeUnitAt(i + 1) != 0x2A;
+    if (!validLeft || !validAfterOpen) continue;
+
+    for (int j = i + 2; j < len; j++) {
+      if (removed[j] || text.codeUnitAt(j) != 0x2A) continue;
+      final bool validBeforeClose = !removed[j - 1] &&
+          text[j - 1].trim().isNotEmpty &&
+          text.codeUnitAt(j - 1) != 0x2A;
+      final bool validRight = j + 1 == len || !_isWordOrAsterisk(text, j + 1);
+      if (validBeforeClose && validRight) {
+        for (int k = i; k <= j; k++) {
+          removed[k] = true;
+        }
+        anyRemoved = true;
+        i = j;
+      }
+      break;
+    }
+  }
+
+  // Pass 1C: Musical note symbols.
+  for (final RegExpMatch m in _kMusicalSymbolPattern.allMatches(text)) {
+    for (int k = m.start; k < m.end; k++) {
+      removed[k] = true;
+    }
+    anyRemoved = true;
+  }
+
+  // Pass 1D: Token-bounded broadcast chevrons (>>, >>>).
+  for (final RegExpMatch m in _kChevronMarkerPattern.allMatches(text)) {
+    final bool leftBound = m.start == 0 ||
+        removed[m.start - 1] ||
+        text[m.start - 1].trim().isEmpty;
+    final bool rightBound =
+        m.end == len || removed[m.end] || text[m.end].trim().isEmpty;
+    if (leftBound && rightBound) {
+      for (int k = m.start; k < m.end; k++) {
+        removed[k] = true;
+      }
+      anyRemoved = true;
+    }
+  }
+
+  // Pass 2: Iteratively strip leading dashes, speaker/section labels, and
+  // orphaned punctuation exposed after a removed leading annotation.
+  while (true) {
+    int firstIdx = -1;
+    bool hadRemovalBeforeFirst = false;
+    for (int i = 0; i < len; i++) {
+      if (removed[i]) {
+        hadRemovalBeforeFirst = true;
+        continue;
+      }
+      if (text[i].trim().isNotEmpty) {
+        firstIdx = i;
+        break;
+      }
+    }
+    if (firstIdx < 0) break;
+
+    final StringBuffer remBuf = StringBuffer();
+    final List<int> origIndices = <int>[];
+    for (int i = firstIdx; i < len; i++) {
+      if (removed[i]) continue;
+      remBuf.writeCharCode(text.codeUnitAt(i));
+      origIndices.add(i);
+    }
+    final String remaining = remBuf.toString();
+
+    final RegExpMatch? match = _kLeadingDashPattern.firstMatch(remaining) ??
+        _kSpeakerPrefixPattern.firstMatch(remaining) ??
+        (hadRemovalBeforeFirst
+            ? _kLeadingOrphanPunctPattern.firstMatch(remaining)
+            : null);
+    if (match == null || match.end == 0) break;
+
+    for (int k = 0; k < match.end; k++) {
+      removed[origIndices[k]] = true;
+    }
+    anyRemoved = true;
+  }
+
+  return (removed: removed, anyRemoved: anyRemoved);
+}
+
+_CleanedWordResult _cleanTimedSegments(List<_TimedSegment> rawSegments) {
+  if (rawSegments.isEmpty) return _CleanedWordResult.empty;
+
+  final StringBuffer fullBuf = StringBuffer();
+  final List<int> segStarts = <int>[];
+  final List<int> segEnds = <int>[];
+  for (final _TimedSegment seg in rawSegments) {
+    segStarts.add(fullBuf.length);
+    fullBuf.write(seg.text);
+    segEnds.add(fullBuf.length);
+  }
+  final String fullText = fullBuf.toString();
+  if (fullText.isEmpty) return _CleanedWordResult.empty;
+
+  final ({List<bool> removed, bool anyRemoved}) mask =
+      _buildCaptionRemovalMask(fullText);
+  final List<bool> removed = mask.removed;
+  final bool anyRemoved = mask.anyRemoved;
+
+  // Insert a single space when a removed run sat directly between two word chars
+  // (e.g. "Hello(yeah)world" -> "Hello world").
+  final Set<int> needsSpaceBefore = <int>{};
+  if (anyRemoved) {
+    int i = 0;
+    while (i < fullText.length) {
+      if (!removed[i]) {
+        i++;
+        continue;
+      }
+      final int runStart = i;
+      while (i < fullText.length && removed[i]) {
+        i++;
+      }
+      final int runEnd = i;
+      if (runStart > 0 &&
+          runEnd < fullText.length &&
+          _kWordCharPattern.hasMatch(fullText[runStart - 1]) &&
+          _kWordCharPattern.hasMatch(fullText[runEnd])) {
+        needsSpaceBefore.add(runEnd);
+      }
+    }
+  }
+
+  final List<_TimedSegment> kept = <_TimedSegment>[];
+  bool pendingSpace = false;
+
+  for (int s = 0; s < rawSegments.length; s++) {
+    final int start = segStarts[s];
+    final int end = segEnds[s];
+    final StringBuffer buf = StringBuffer();
+    for (int i = start; i < end; i++) {
+      if (removed[i]) continue;
+      if (needsSpaceBefore.contains(i)) {
+        buf.write(' ');
+      }
+      buf.writeCharCode(fullText.codeUnitAt(i));
+    }
+
+    String segText = buf.toString().replaceAll(_kWhitespacePattern, ' ');
+    if (anyRemoved && segText.isNotEmpty) {
+      segText = segText.replaceAllMapped(
+        _kSpaceBeforeAttachPunctPattern,
+        (Match m) => m.group(1)!,
+      );
+    }
+    if (segText.isEmpty) continue;
+    if (segText.trim().isEmpty) {
+      pendingSpace = true;
+      continue;
+    }
+
+    String out;
+    if (kept.isEmpty) {
+      out = segText.trimLeft();
+    } else {
+      out = segText;
+      final bool prevEndsWithSpace = kept.last.text.endsWith(' ');
+      final bool startsWithSpace = out.startsWith(' ');
+      final String trimmedLeft = out.trimLeft();
+      final bool startsWithAttachPunct = trimmedLeft.isNotEmpty &&
+          _kAttachPunctuation.contains(trimmedLeft[0]);
+
+      if (anyRemoved && startsWithAttachPunct) {
+        out = trimmedLeft;
+        while (kept.isNotEmpty) {
+          final _TimedSegment last = kept.last;
+          final String trimmedRight = last.text.trimRight();
+          if (trimmedRight.isEmpty) {
+            kept.removeLast();
+          } else {
+            kept[kept.length - 1] = _TimedSegment(
+              text: trimmedRight,
+              startMs: last.startMs,
+              endMs: last.endMs,
+            );
+            break;
+          }
+        }
+      } else if (prevEndsWithSpace && startsWithSpace) {
+        out = trimmedLeft;
+      } else if (!prevEndsWithSpace && !startsWithSpace && pendingSpace) {
+        out = ' $out';
+      }
+    }
+
+    pendingSpace = false;
+    if (out.isNotEmpty) {
+      final _TimedSegment orig = rawSegments[s];
+      kept.add(
+        _TimedSegment(
+          text: out,
+          startMs: orig.startMs,
+          endMs: orig.endMs,
+        ),
+      );
+    }
+  }
+
+  while (kept.isNotEmpty) {
+    final _TimedSegment last = kept.last;
+    final String trimmedRight = last.text.trimRight();
+    if (trimmedRight.isEmpty) {
+      kept.removeLast();
+    } else {
+      kept[kept.length - 1] = _TimedSegment(
+        text: trimmedRight,
+        startMs: last.startMs,
+        endMs: last.endMs,
+      );
+      break;
+    }
+  }
+
+  if (kept.isEmpty) return _CleanedWordResult.empty;
+
+  final String joined = kept.map((_TimedSegment seg) => seg.text).join();
+  if (!_kWordCharPattern.hasMatch(joined)) {
+    return _CleanedWordResult.empty;
+  }
+
+  final List<LyricWord> words = kept
+      .map(
+        (_TimedSegment seg) => LyricWord(
+          text: seg.text,
+          startMs: seg.startMs,
+          endMs: seg.endMs,
+        ),
+      )
+      .toList(growable: false);
+
+  return _CleanedWordResult(
+    words: List<LyricWord>.unmodifiable(words),
+    text: joined,
+  );
+}
+
+String _cleanDecodedCaptionText(String decoded) {
+  final String normalized = decoded.replaceAll(_kWhitespacePattern, ' ');
+  if (normalized.trim().isEmpty) return '';
+  return _cleanTimedSegments(
+    <_TimedSegment>[
+      _TimedSegment(text: normalized, startMs: 0, endMs: 0),
+    ],
+  ).text;
+}
+
+/// Strips non-lyric YouTube caption annotations (bracketed cues like `[Music]`,
+/// parenthetical adlibs like `(yeah)`, `{...}`, CJK brackets, boundary-safe
+/// `*action*` cues, musical note symbols, `>>` chevrons, leading dashes, and
+/// speaker/section labels) while preserving real lyrics and punctuation.
+@visibleForTesting
+String cleanYouTubeCaptionText(String raw) {
+  return _cleanDecodedCaptionText(_cleanCaptionSegment(raw));
+}
+
 String _cleanCaptionSegment(String raw) {
   String text = raw
       .replaceAll(_kBrTagPattern, ' ')
@@ -662,10 +1112,6 @@ String _cleanCaptionSegment(String raw) {
   }
 
   return text.replaceAll(_kWhitespacePattern, ' ');
-}
-
-String _cleanCaptionText(String raw) {
-  return _cleanCaptionSegment(raw).trim();
 }
 
 String _decodeHtmlEntities(String input) {
@@ -775,6 +1221,7 @@ class HttpYouTubeCaptionsRepository implements YouTubeCaptionsRepository {
         trackName: trackName,
         artistName: artistName,
         lines: lines,
+        source: LyricsSource.youtubeCaptions,
       );
       _writeCache(cacheKey, result);
       return result;

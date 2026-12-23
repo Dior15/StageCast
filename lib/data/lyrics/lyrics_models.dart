@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+export 'track_query_parser.dart';
+
 /// Hard payload size limit for lyrics YAML/text parsing to protect 2 GB dongles.
 const int kMaxLyricsFileBytes = 512 * 1024; // 512 KB
 
@@ -12,6 +14,15 @@ enum LyricsTimingGranularity {
 
   /// Contains line start timestamps only; words are estimated across the line.
   lineEstimated,
+}
+
+/// Origin of a parsed [SyncedLyrics] payload.
+enum LyricsSource {
+  /// Synced song lyrics from a lyrics database (LRCLIB).
+  syncedLyrics,
+
+  /// Fallback captions fetched from YouTube subtitle tracks.
+  youtubeCaptions,
 }
 
 @immutable
@@ -53,18 +64,36 @@ class SyncedLyrics {
     required this.artistName,
     required this.lines,
     LyricsTimingGranularity? granularity,
+    this.source = LyricsSource.syncedLyrics,
   }) : _granularity = granularity;
 
   final String trackName;
   final String artistName;
   final List<LyricLine> lines;
   final LyricsTimingGranularity? _granularity;
+  final LyricsSource source;
 
   LyricsTimingGranularity get granularity =>
       _granularity ??
       (lines.any((LyricLine l) => l.hasWordTimings)
           ? LyricsTimingGranularity.wordSynced
           : LyricsTimingGranularity.lineEstimated);
+
+  SyncedLyrics copyWith({
+    String? trackName,
+    String? artistName,
+    List<LyricLine>? lines,
+    LyricsTimingGranularity? granularity,
+    LyricsSource? source,
+  }) {
+    return SyncedLyrics(
+      trackName: trackName ?? this.trackName,
+      artistName: artistName ?? this.artistName,
+      lines: lines ?? this.lines,
+      granularity: granularity ?? _granularity,
+      source: source ?? this.source,
+    );
+  }
 
   /// Binary search returning the index of the last line at or before [positionMs],
   /// or `-1` before the first timestamped line.
@@ -144,22 +173,18 @@ final RegExp _kInlineWordTimestampPattern =
 final RegExp _kOffsetPattern =
     RegExp(r'^\[offset:\s*([+-]?\d+)\s*\]$', caseSensitive: false);
 final RegExp _kMetadataPattern = RegExp(r'^\[[a-zA-Z]+:[^\]]*\]$');
-final RegExp _kBracketNoisePattern = RegExp(
-  r'[\(\[]([^)\]]*(?:official|music\s*video|lyric|lyrics|karaoke|instrumental|audio|visualizer|remaster|hd|4k|hq|live|version|explicit|clean|mv|full\s*song|with\s*lyrics)[^)\]]*)[\)\]]',
-  caseSensitive: false,
-);
-final RegExp _kChannelNoisePattern = RegExp(
-  r'\s*(?:-\s*topic|vevo|official\s*channel|official)\s*$',
-  caseSensitive: false,
-);
-final RegExp _kWhitespacePattern = RegExp(r'\s+');
-final RegExp _kArtistTrackSplitPattern = RegExp(r'\s+[-–—]\s+');
 final RegExp _kWordTokenPattern = RegExp(r'\S+\s*');
 final RegExp _kVowelClusterPattern = RegExp(r'[aeiouyAEIOUY]+');
 final RegExp _kAsciiLetterPattern = RegExp(r'[a-zA-Z]');
 final RegExp _kLyricsFileTextPattern = RegExp(r'^text:\s*(.*)$');
-final RegExp _kLyricsFileStartMsPattern = RegExp(r'^start_ms:\s*(\d+)\s*$');
-final RegExp _kLyricsFileEndMsPattern = RegExp(r'^end_ms:\s*(\d+)\s*$');
+final RegExp _kLyricsFileStartMsPattern =
+    RegExp(r'^start_ms:\s*(\d+(?:\.\d+)?)\s*$');
+final RegExp _kLyricsFileEndMsPattern =
+    RegExp(r'^end_ms:\s*(\d+(?:\.\d+)?)\s*$');
+
+/// Returns true when [raw] contains Enhanced LRC inline word tags (`<mm:ss.xx>`).
+bool hasInlineWordTimestamps(String raw) =>
+    _kInlineWordTimestampPattern.hasMatch(raw);
 
 int _parseMinSecFracToMs(
   String? minutesRaw,
@@ -616,10 +641,14 @@ List<LyricLine> parseLyricsFile(String raw) {
     }
 
     if (trimmed.startsWith('- ') || trimmed == '-') {
-      final String afterDash = trimmed.length > 1 ? trimmed.substring(2).trimLeft() : '';
+      final String afterDash =
+          trimmed.length > 1 ? trimmed.substring(2).trimLeft() : '';
       if (inWordsSection &&
           (wordItemIndent == -1 || indent >= wordItemIndent) &&
-          indent > wordsIndent) {
+          (indent > wordsIndent ||
+              (indent == wordsIndent &&
+                  lineItemIndent >= 0 &&
+                  indent > lineItemIndent))) {
         wordItemIndent = indent;
         final _MutableLyricsFileWord word = _MutableLyricsFileWord();
         currentLine?.words.add(word);
@@ -628,7 +657,8 @@ List<LyricLine> parseLyricsFile(String raw) {
         continue;
       }
 
-      if (lineItemIndent == -1 || indent <= lineItemIndent) {
+      if ((lineItemIndent == -1 && indent >= linesIndent) ||
+          (lineItemIndent >= 0 && indent <= lineItemIndent)) {
         lineItemIndent = indent;
         inWordsSection = false;
         wordsIndent = -1;
@@ -694,20 +724,24 @@ List<LyricLine> parseLyricsFile(String raw) {
 
       // Trim outer whitespace from first/last words while preserving inner spaces.
       final List<LyricWord> normalized = _trimOuterWordWhitespace(words);
-      final String lineText = draft.text.trim().isNotEmpty
-          ? draft.text.trim()
-          : normalized.map((LyricWord w) => w.text).join().trim();
-      final int lineStartMs = draft.startMs ?? normalized.first.startMs;
-      final int lineEndMs = draft.endMs ?? normalized.last.endMs;
-      parsed.add(
-        LyricLine(
-          timestampMs: lineStartMs < 0 ? 0 : lineStartMs,
-          text: lineText,
-          endTimestampMs: lineEndMs,
-          words: List<LyricWord>.unmodifiable(normalized),
-        ),
-      );
-    } else if (draft.startMs != null) {
+      if (normalized.isNotEmpty) {
+        final String lineText = draft.text.trim().isNotEmpty
+            ? draft.text.trim()
+            : normalized.map((LyricWord w) => w.text).join().trim();
+        final int lineStartMs = draft.startMs ?? normalized.first.startMs;
+        final int lineEndMs = draft.endMs ?? normalized.last.endMs;
+        parsed.add(
+          LyricLine(
+            timestampMs: lineStartMs < 0 ? 0 : lineStartMs,
+            text: lineText,
+            endTimestampMs: lineEndMs,
+            words: List<LyricWord>.unmodifiable(normalized),
+          ),
+        );
+        continue;
+      }
+    }
+    if (draft.startMs != null) {
       parsed.add(
         LyricLine(
           timestampMs: draft.startMs! < 0 ? 0 : draft.startMs!,
@@ -765,12 +799,12 @@ void _applyLyricsFileLineField(_MutableLyricsFileLine line, String content) {
   final RegExpMatch? startMatch =
       _kLyricsFileStartMsPattern.firstMatch(content);
   if (startMatch != null) {
-    line.startMs = int.tryParse(startMatch.group(1) ?? '');
+    line.startMs = double.tryParse(startMatch.group(1) ?? '')?.round();
     return;
   }
   final RegExpMatch? endMatch = _kLyricsFileEndMsPattern.firstMatch(content);
   if (endMatch != null) {
-    line.endMs = int.tryParse(endMatch.group(1) ?? '');
+    line.endMs = double.tryParse(endMatch.group(1) ?? '')?.round();
   }
 }
 
@@ -784,59 +818,11 @@ void _applyLyricsFileWordField(_MutableLyricsFileWord word, String content) {
   final RegExpMatch? startMatch =
       _kLyricsFileStartMsPattern.firstMatch(content);
   if (startMatch != null) {
-    word.startMs = int.tryParse(startMatch.group(1) ?? '');
+    word.startMs = double.tryParse(startMatch.group(1) ?? '')?.round();
     return;
   }
   final RegExpMatch? endMatch = _kLyricsFileEndMsPattern.firstMatch(content);
   if (endMatch != null) {
-    word.endMs = int.tryParse(endMatch.group(1) ?? '');
+    word.endMs = double.tryParse(endMatch.group(1) ?? '')?.round();
   }
-}
-
-/// Cleans YouTube video titles and channel names into LRCLIB lookup terms.
-({String trackName, String artistName, String query}) parseTrackQuery(
-  String title,
-  String channelName,
-) {
-  String cleanedTitle = title
-      .replaceAll(_kBracketNoisePattern, ' ')
-      .replaceAll(RegExp(r'\s*\|\s*.*$'), '')
-      .replaceAll(_kWhitespacePattern, ' ')
-      .trim();
-
-  if (cleanedTitle.isEmpty) {
-    cleanedTitle = title.trim();
-  }
-
-  final String cleanedChannel = channelName
-      .replaceAll(_kChannelNoisePattern, '')
-      .replaceAll(_kWhitespacePattern, ' ')
-      .trim();
-
-  String artistName = '';
-  String trackName = cleanedTitle;
-
-  final RegExpMatch? splitMatch =
-      _kArtistTrackSplitPattern.firstMatch(cleanedTitle);
-  if (splitMatch != null) {
-    final String left = cleanedTitle.substring(0, splitMatch.start).trim();
-    final String right = cleanedTitle.substring(splitMatch.end).trim();
-    if (left.isNotEmpty && right.isNotEmpty) {
-      artistName = left;
-      trackName = right;
-    }
-  } else if (cleanedChannel.isNotEmpty) {
-    artistName = cleanedChannel;
-  }
-
-  final String query = artistName.isNotEmpty &&
-          !cleanedTitle.toLowerCase().contains(artistName.toLowerCase())
-      ? '$artistName $trackName'.trim()
-      : trackName;
-
-  return (
-    trackName: trackName,
-    artistName: artistName,
-    query: query.isEmpty ? cleanedTitle : query,
-  );
 }

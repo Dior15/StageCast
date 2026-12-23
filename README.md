@@ -24,8 +24,7 @@ StageCast TV is specifically engineered to stay smooth and responsive on resourc
 
 ### YouTube Extraction & Lyrics APIs
 - **NewPipeExtractor** (`v0.27.1`) + **OkHttp** (`4.12.0`): native YouTube search and stream/caption extraction running on a 2-thread Kotlin daemon pool over `MethodChannel("com.stagecast.tv/extractor")`.
-- **Karalyr API** (`https://karalyr.com/api/get`, `/api/search`): primary word-synced Enhanced LRC lyrics source.
-- **LRCLIB API** (`https://lrclib.net/api/get`, `/api/search`): queried in parallel with Karalyr; supports standard LRC, Enhanced LRC (`<mm:ss.xx>`), and `lyricsfile` YAML word-level timings.
+- **LRCLIB API** (`https://lrclib.net/api/get`, `/api/v2/search`, `/api/get/{id}`): primary synced lyrics source; uses lightweight v2 metadata search hydrated by track ID and supports standard LRC, Enhanced LRC (`<mm:ss.xx>`), and `lyricsfile` YAML word-level timings.
 - **YouTube Captions Fallback** (`HttpYouTubeCaptionsRepository`): downloads and parses YouTube subtitle tracks (`vtt`, `srt`, `srv3`, `json3`, `ttml`, timedtext `xml`) over allowlisted HTTPS YouTube/Google hosts (capped at 512 KB and 2,000 lines).
 
 ### Embedded LAN Server & Guest Web Remote
@@ -74,7 +73,7 @@ All DSP runs natively in Kotlin inside Media3's `DefaultAudioSink` pipeline (`Si
 - **A/V Sync Offset (`-250 ms` to `+250 ms` in `25 ms` steps)**: adjusts video presentation timing relative to audio (`+ms` delays video for Bluetooth/HDMI speaker lag; `-ms` advances video).
 
 ### 4. Synced Karaoke Lyrics Overlay
-- Toggling **Lyrics Display** queries **Karalyr** and **LRCLIB** in parallel (with a 30-entry LRU cache), preferring true word-synced timing over line-synced timing. If neither returns lyrics, StageCast falls back to the video's **YouTube caption tracks** (preferring manual English captions).
+- Toggling **Lyrics Display** queries **LRCLIB** (with a 30-entry LRU cache), preferring true word-synced timing over line-synced timing and using lightweight `/api/v2/search` metadata hydrated via `/api/get/{id}` when searching. If LRCLIB returns no lyrics, StageCast falls back to the video's **YouTube caption tracks** (preferring manual English captions).
 - Supports three highlight styles configurable in Settings:
   - **Karaoke Sweep**: smooth left-to-right color wipe rendered at ~30 fps inside a `RepaintBoundary` using cached `TextPainter`s and hardware scissor `canvas.clipRect` (zero blur or `ShaderMask` overhead).
   - **Word Highlight**: highlights each word as it starts.

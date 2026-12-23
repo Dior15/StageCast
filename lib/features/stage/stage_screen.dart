@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -14,6 +15,7 @@ import '../../core/tv_motion.dart';
 import '../../core/tv_stepper_pill.dart';
 import '../../core/tv_ui_scale_box.dart';
 import '../../data/db/app_database.dart';
+import '../../data/lyrics/lyrics_models.dart';
 import '../../data/youtube/stream_extractor.dart';
 import '../../player/karaoke_player_controller.dart';
 import '../../player/karaoke_video_surface.dart';
@@ -86,6 +88,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
   bool _hudVisible = true;
   bool _hudStepperAdjusting = false;
+  double _hudBottomDockHeight = LyricsOverlay.defaultHudDockHeight;
   bool _isMinimized = false;
   bool _restoreLyricsOffOnMaximize = false;
   bool _drawerOpen = false;
@@ -342,6 +345,11 @@ class _StageScreenState extends ConsumerState<StageScreen>
         setState(() => _toastMessage = null);
       }
     });
+  }
+
+  void _onHudBottomDockHeightChanged(double height) {
+    if (!mounted || (height - _hudBottomDockHeight).abs() <= 0.5) return;
+    setState(() => _hudBottomDockHeight = height);
   }
 
   void _onStepperAdjustModeChanged(bool adjusting) {
@@ -1283,6 +1291,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
                               textScale: settings.lyricsTextScale,
                               highlightMode: settings.lyricsHighlightMode,
                               hudVisible: showHud,
+                              uiScale: settings.uiScale,
+                              hudDockHeight: _hudBottomDockHeight,
                             ),
                           ],
                         ),
@@ -1315,6 +1325,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                             TransitionBanner(
                               transition: state.outroTransition!,
                               hudVisible: _hudVisible,
+                              uiScale: settings.uiScale,
                             ),
                           ],
                         ),
@@ -1412,8 +1423,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
               // Top-right corner QR badge when HUD is hidden.
               Positioned(
-                top: kOverscanVertical,
-                right: kOverscanHorizontal,
+                top: overscan.top,
+                right: overscan.right,
                 child: TvAnimatedPresence(
                   visible: showCornerBadge,
                   enterDuration: const Duration(milliseconds: 180),
@@ -2672,6 +2683,20 @@ class _StageScreenState extends ConsumerState<StageScreen>
     );
   }
 
+  String? _lyricsSyncInfoLabel(StageState state) {
+    final QueueItem? track = state.currentTrack;
+    if (track == null || !track.lyricsEnabled) return null;
+    if (state.isLoadingLyrics) return 'Loading lyrics...';
+    final SyncedLyrics? lyrics = state.activeLyrics;
+    if (lyrics == null || lyrics.lines.isEmpty) return null;
+    if (lyrics.source == LyricsSource.youtubeCaptions) {
+      return 'YouTube Captions';
+    }
+    return lyrics.granularity == LyricsTimingGranularity.wordSynced
+        ? 'Per-Word Sync'
+        : 'Per-Line Sync';
+  }
+
   Widget _buildPlaybackHudTopBar(
     StageTheme theme,
     StageState state,
@@ -2681,6 +2706,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
     final KaraokePlaybackState playback = state.playback;
     final QueueItem? track = state.currentTrack;
     final bool hasTempoShift = (playback.tempo - 1.0).abs() >= 0.005;
+    final String trackSubtitle =
+        track != null ? '${track.singerName}  •  ${track.channelName}' : '';
+    final String? lyricsSyncLabel = _lyricsSyncInfoLabel(state);
 
     return Focus(
       focusNode: _hudTopRowFocusNode,
@@ -2712,6 +2740,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
         return KeyEventResult.ignored;
       },
       child: Container(
+        key: const ValueKey<String>('playback_hud_top_bar'),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: theme.hudSurface,
@@ -2750,17 +2779,72 @@ class _StageScreenState extends ConsumerState<StageScreen>
                     ),
                   ),
                   const SizedBox(height: 1),
-                  Text(
-                    track != null
-                        ? '${track.singerName}  •  ${track.channelName}'
-                        : '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: theme.textSecondary,
-                      fontSize: 12,
+                  if (lyricsSyncLabel == null)
+                    Text(
+                      trackSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.textSecondary,
+                        fontSize: 12,
+                      ),
+                    )
+                  else
+                    LayoutBuilder(
+                      builder: (
+                        BuildContext context,
+                        BoxConstraints constraints,
+                      ) {
+                        final bool isLoading = state.isLoadingLyrics;
+                        return Row(
+                          children: <Widget>[
+                            Flexible(
+                              child: Text(
+                                trackSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: constraints.maxWidth * 0.55,
+                              ),
+                              child: Text.rich(
+                                TextSpan(
+                                  children: <InlineSpan>[
+                                    TextSpan(
+                                      text: '  •  ',
+                                      style: TextStyle(
+                                        color: theme.textSecondary,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: lyricsSyncLabel,
+                                      style: TextStyle(
+                                        color: isLoading
+                                            ? theme.textMuted
+                                            : theme.focusAccent,
+                                        fontSize: 12,
+                                        fontWeight: isLoading
+                                            ? FontWeight.w500
+                                            : FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
-                  ),
                 ],
               ),
             ),
@@ -2847,14 +2931,17 @@ class _StageScreenState extends ConsumerState<StageScreen>
     final KaraokePlayerController playerController =
         ref.read(karaokePlayerControllerProvider);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 11),
-      decoration: BoxDecoration(
-        color: theme.hudSurface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.hudBorder, width: 1.2),
-      ),
-      child: Column(
+    return _MeasureHeight(
+      onHeightChanged: _onHudBottomDockHeightChanged,
+      child: Container(
+        key: const ValueKey<String>('playback_hud_bottom_dock'),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: theme.hudSurface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: theme.hudBorder, width: 1.2),
+        ),
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -3211,38 +3298,52 @@ class _StageScreenState extends ConsumerState<StageScreen>
               ),
             ),
           ),
-          const SizedBox(height: 8),
-
-          // Dynamic keycap hint footer
-          Center(
-            child: TvKeycapHintBar(
-              alignment: WrapAlignment.center,
-              spacing: 16,
-              items: _hudStepperAdjusting
-                  ? const <TvKeycapItem>[
-                      TvKeycapItem(
-                        keyLabel: '◄/►',
-                        actionLabel: 'Adjust',
-                      ),
-                      TvKeycapItem(keyLabel: '▼', actionLabel: 'Reset'),
-                      TvKeycapItem(
-                        keyLabel: 'OK / BACK',
-                        actionLabel: 'Done',
-                      ),
-                    ]
-                  : const <TvKeycapItem>[
-                      TvKeycapItem(keyLabel: 'OK', actionLabel: 'Select'),
-                      TvKeycapItem(
-                        keyLabel: 'MENU',
-                        actionLabel: 'Controls',
-                      ),
-                      TvKeycapItem(keyLabel: 'BACK', actionLabel: 'Hide'),
-                    ],
-            ),
-          ),
         ],
       ),
+      ),
     );
+  }
+}
+
+class _MeasureHeight extends SingleChildRenderObjectWidget {
+  const _MeasureHeight({
+    required this.onHeightChanged,
+    required super.child,
+  });
+
+  final ValueChanged<double> onHeightChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderMeasureHeight(onHeightChanged: onHeightChanged);
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderMeasureHeight renderObject,
+  ) {
+    renderObject.onHeightChanged = onHeightChanged;
+  }
+}
+
+class _RenderMeasureHeight extends RenderProxyBox {
+  _RenderMeasureHeight({required this.onHeightChanged});
+
+  ValueChanged<double> onHeightChanged;
+  double? _lastHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final double reportedHeight = size.height;
+    if (reportedHeight > 0 &&
+        (_lastHeight == null || (reportedHeight - _lastHeight!).abs() > 0.5)) {
+      _lastHeight = reportedHeight;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        onHeightChanged(reportedHeight);
+      });
+    }
   }
 }
 

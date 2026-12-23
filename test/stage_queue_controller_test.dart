@@ -480,6 +480,7 @@ void main() {
     expect(fakeLyrics.fetchCount, equals(1));
     expect(fakeCaptions.fetchCount, equals(1));
     expect(state.lyricsAvailable, isTrue);
+    expect(state.activeLyrics?.source, equals(LyricsSource.youtubeCaptions));
     expect(state.activeLyrics?.activeLineAt(0), equals('Caption line'));
   });
 
@@ -708,6 +709,7 @@ void main() {
 
     StageState state = container.read(stageControllerProvider);
     expect(state.currentTrack?.lyricsEnabled, isTrue);
+    expect(state.activeLyrics?.source, equals(LyricsSource.syncedLyrics));
     expect(fakeLyrics.fetchCount, equals(1));
     expect(
       calls.any(

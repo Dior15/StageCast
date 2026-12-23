@@ -32,7 +32,12 @@ class LyricsOverlay extends StatefulWidget {
     this.highlightMode = LyricsHighlightMode.sweep,
     this.docked = false,
     this.uiScale = 1.0,
+    this.hudDockHeight = defaultHudDockHeight,
+    this.hudGap = defaultHudGap,
   });
+
+  static const double defaultHudDockHeight = 152.0;
+  static const double defaultHudGap = 12.0;
 
   final SyncedLyrics? lyrics;
   final bool isLoading;
@@ -49,6 +54,8 @@ class LyricsOverlay extends StatefulWidget {
   final LyricsHighlightMode highlightMode;
   final bool docked;
   final double uiScale;
+  final double hudDockHeight;
+  final double hudGap;
 
   @override
   State<LyricsOverlay> createState() => _LyricsOverlayState();
@@ -443,8 +450,10 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     final double statusFontSize = 22 * scale;
     final double unavailableFontSize = 21 * scale;
     const double lineGap = 8.0;
-    final double bottomOffset =
-        widget.hudVisible ? 210.0 : kOverscanVertical;
+    final EdgeInsets overscan = tvOverscanPadding(widget.uiScale);
+    final double bottomOffset = widget.hudVisible
+        ? overscan.bottom + widget.hudDockHeight + widget.hudGap
+        : overscan.bottom;
 
     final Widget content;
     if (widget.isLoading) {
@@ -568,7 +577,6 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     }
 
     if (docked) {
-      final EdgeInsets overscan = tvOverscanPadding(widget.uiScale);
       final double dockedMinHeight = (110.0 * scale).clamp(84.0, 150.0);
       return IgnorePointer(
         child: ExcludeFocus(
@@ -607,8 +615,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     return AnimatedPositioned(
       duration: tvMotionDuration(context, kTvMotionStandard),
       curve: kTvCurveEnter,
-      left: kOverscanHorizontal,
-      right: kOverscanHorizontal,
+      left: overscan.left,
+      right: overscan.right,
       bottom: bottomOffset,
       child: IgnorePointer(
         child: ExcludeFocus(

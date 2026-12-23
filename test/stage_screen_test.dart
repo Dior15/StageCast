@@ -9,14 +9,18 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:stagecast/core/constants.dart';
 import 'package:stagecast/core/tv_focus_button.dart';
 import 'package:stagecast/core/tv_focus_card.dart';
+import 'package:stagecast/core/tv_keycap_hint.dart';
 import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
+import 'package:stagecast/data/lyrics/youtube_captions.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
 import 'package:stagecast/features/queue/stage_drawer.dart';
 import 'package:stagecast/features/search/tv_search_modal.dart';
 import 'package:stagecast/features/settings/app_settings.dart';
+import 'package:stagecast/features/settings/settings_controller.dart';
 import 'package:stagecast/features/settings/settings_modal.dart';
+import 'package:stagecast/features/settings/settings_storage.dart';
 import 'package:stagecast/features/stage/home_feed_controller.dart';
 import 'package:stagecast/features/stage/lyrics_overlay.dart';
 import 'package:stagecast/features/stage/stage_screen.dart';
@@ -3001,6 +3005,436 @@ void main() {
     expect(find.text('Line two'), findsOneWidget);
     expect(find.text('Line three'), findsOneWidget);
   });
+
+  group('Player top bar lyrics sync indicator', () {
+    const YoutubeTrack testTrack = YoutubeTrack(
+      videoId: 'sync-1',
+      title: 'Test Song',
+      channelName: 'A Very Long Karaoke Channel Name For Truncation Check',
+      durationSec: 200,
+      thumbnailUrl: 'https://example.invalid/sync1.jpg',
+    );
+
+    Future<ProviderContainer> pumpStageWithLyricsOverrides(
+      WidgetTester tester, {
+      required LyricsRepository lyricsRepo,
+      YouTubeCaptionsRepository? captionsRepo,
+      StreamExtractorRepository? extractor,
+    }) async {
+      tester.view.physicalSize = const Size(960, 540);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final ProviderContainer container = ProviderContainer(
+        overrides: <Override>[
+          streamExtractorProvider.overrideWithValue(extractor ?? fakeExtractor),
+          lyricsRepositoryProvider.overrideWithValue(lyricsRepo),
+          if (captionsRepo != null)
+            youtubeCaptionsRepositoryProvider.overrideWithValue(captionsRepo),
+          appDatabaseProvider.overrideWithValue(testDb),
+          karaokePlayerControllerProvider.overrideWithValue(player),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const StageScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      return container;
+    }
+
+    testWidgets(
+      'hides sync label when Lyrics Display is OFF and toggles with button',
+      (WidgetTester tester) async {
+        const SyncedLyrics wordLyrics = SyncedLyrics(
+          trackName: 'Test Song',
+          artistName: 'Singer',
+          lines: <LyricLine>[
+            LyricLine(
+              timestampMs: 0,
+              text: 'Hello world',
+              words: <LyricWord>[
+                LyricWord(text: 'Hello ', startMs: 0, endMs: 500),
+                LyricWord(text: 'world', startMs: 500, endMs: 1000),
+              ],
+            ),
+          ],
+        );
+
+        final ProviderContainer container = await pumpStageWithLyricsOverrides(
+          tester,
+          lyricsRepo: const _FixedWordSyncedLyricsRepository(wordLyrics),
+        );
+
+        await container.read(stageControllerProvider.notifier).playNow(
+              testTrack,
+              singerName: 'Host',
+              defaultLyricsEnabled: false,
+            );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.textContaining('Per-Word Sync'), findsNothing);
+        expect(find.textContaining('Per-Line Sync'), findsNothing);
+        expect(find.textContaining('YouTube Captions'), findsNothing);
+        expect(find.textContaining('Loading lyrics...'), findsNothing);
+
+        // Toggle Lyrics ON -> Per-Word Sync appears.
+        await tester.tap(find.text('Lyrics: OFF'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.textContaining('Per-Word Sync'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Toggle Lyrics OFF -> label hides again.
+        await tester.tap(find.text('Lyrics: ON'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.textContaining('Per-Word Sync'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'shows Loading lyrics... while loading and transitions to Per-Line Sync',
+      (WidgetTester tester) async {
+        final Completer<SyncedLyrics?> completer = Completer<SyncedLyrics?>();
+        final ProviderContainer container = await pumpStageWithLyricsOverrides(
+          tester,
+          lyricsRepo: _CompleterLyricsRepository(completer),
+        );
+
+        await container.read(stageControllerProvider.notifier).playNow(
+              testTrack,
+              singerName: 'Host',
+              defaultLyricsEnabled: true,
+            );
+        await tester.pump();
+
+        expect(find.textContaining('Loading lyrics...'), findsOneWidget);
+        expect(find.textContaining('Per-Line Sync'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        completer.complete(
+          const SyncedLyrics(
+            trackName: 'Test Song',
+            artistName: 'Singer',
+            lines: <LyricLine>[
+              LyricLine(timestampMs: 0, text: 'Line synced lyric'),
+            ],
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.textContaining('Loading lyrics...'), findsNothing);
+        expect(find.textContaining('Per-Line Sync'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'shows YouTube Captions even when caption track has word timings',
+      (WidgetTester tester) async {
+        final ProviderContainer container = await pumpStageWithLyricsOverrides(
+          tester,
+          lyricsRepo: const _NullLyricsRepository(),
+          captionsRepo: const _FixedCaptionsRepository(
+            SyncedLyrics(
+              trackName: 'Test Song',
+              artistName: 'Channel',
+              lines: <LyricLine>[
+                LyricLine(
+                  timestampMs: 0,
+                  text: 'Caption words',
+                  words: <LyricWord>[
+                    LyricWord(text: 'Caption ', startMs: 0, endMs: 400),
+                    LyricWord(text: 'words', startMs: 400, endMs: 800),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          extractor: _SubtitledFakeExtractor(),
+        );
+
+        await container.read(stageControllerProvider.notifier).playNow(
+              testTrack,
+              singerName: 'Host',
+              defaultLyricsEnabled: true,
+            );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.textContaining('YouTube Captions'), findsOneWidget);
+        expect(find.textContaining('Per-Word Sync'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'omits sync label when lyrics and captions are unavailable',
+      (WidgetTester tester) async {
+        final ProviderContainer container = await pumpStageWithLyricsOverrides(
+          tester,
+          lyricsRepo: const _NullLyricsRepository(),
+          captionsRepo: const _FixedCaptionsRepository(null),
+        );
+
+        await container.read(stageControllerProvider.notifier).playNow(
+              testTrack,
+              singerName: 'Host',
+              defaultLyricsEnabled: true,
+            );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.textContaining('Loading lyrics...'), findsNothing);
+        expect(find.textContaining('Per-Word Sync'), findsNothing);
+        expect(find.textContaining('Per-Line Sync'), findsNothing);
+        expect(find.textContaining('YouTube Captions'), findsNothing);
+        expect(find.textContaining('No lyrics'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Player bar widths, lyrics gap, and footer removal', () {
+    const YoutubeTrack testTrack = YoutubeTrack(
+      videoId: 'align-1',
+      title: 'Underneath the Tree',
+      channelName: 'Kelly Clarkson',
+      durationSec: 230,
+      thumbnailUrl: 'https://example.invalid/align1.jpg',
+    );
+
+    for (final double uiScale in <double>[1.0, 0.85]) {
+      testWidgets(
+        'aligns top bar, lyrics, and bottom dock with gap and no button guide at uiScale=$uiScale',
+        (WidgetTester tester) async {
+          tester.view.physicalSize = const Size(960, 540);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final ProviderContainer container = ProviderContainer(
+            overrides: <Override>[
+              streamExtractorProvider.overrideWithValue(fakeExtractor),
+              lyricsRepositoryProvider
+                  .overrideWithValue(_WidgetFakeLyricsRepository()),
+              appDatabaseProvider.overrideWithValue(testDb),
+              karaokePlayerControllerProvider.overrideWithValue(player),
+              settingsStorageProvider.overrideWithValue(MemorySettingsStorage()),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          await container.read(appSettingsProvider.notifier).setUiScale(uiScale);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: ThemeData.dark(useMaterial3: true),
+                home: const StageScreen(),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          await container.read(stageControllerProvider.notifier).playNow(
+                testTrack,
+                singerName: 'Host',
+                defaultLyricsEnabled: true,
+              );
+          await tester.pump();
+
+          player.value = const KaraokePlaybackState(
+            status: KaraokePlaybackStatus.playing,
+            isPlaying: true,
+            positionMs: 1000,
+            durationMs: 230000,
+            semitones: 0,
+            pitchMultiplier: 1.0,
+            tempo: 1.0,
+            videoWidth: 1920,
+            videoHeight: 1080,
+            isMergedStream: true,
+          );
+          // Pump enough frames for post-frame dock height measurement and slide animation.
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 300));
+
+          final Finder topBarFinder =
+              find.byKey(const ValueKey<String>('playback_hud_top_bar'));
+          final Finder bottomDockFinder =
+              find.byKey(const ValueKey<String>('playback_hud_bottom_dock'));
+          final Finder lyricsContainerFinder = find
+              .descendant(
+                of: find.byType(LyricsOverlay),
+                matching: find.byType(Container),
+              )
+              .first;
+
+          expect(topBarFinder, findsOneWidget);
+          expect(bottomDockFinder, findsOneWidget);
+          expect(lyricsContainerFinder, findsOneWidget);
+
+          final Rect topRect = tester.getRect(topBarFinder);
+          final Rect lyricsRect = tester.getRect(lyricsContainerFinder);
+          final Rect bottomRect = tester.getRect(bottomDockFinder);
+
+          // All three bars share identical left, right, and width.
+          expect(lyricsRect.left, closeTo(topRect.left, 0.5));
+          expect(lyricsRect.right, closeTo(topRect.right, 0.5));
+          expect(lyricsRect.width, closeTo(topRect.width, 0.5));
+          expect(bottomRect.left, closeTo(topRect.left, 0.5));
+          expect(bottomRect.right, closeTo(topRect.right, 0.5));
+          expect(bottomRect.width, closeTo(topRect.width, 0.5));
+
+          // Clean positive gap between lyrics bottom and bottom dock top.
+          expect(
+            bottomRect.top - lyricsRect.bottom,
+            closeTo(LyricsOverlay.defaultHudGap * uiScale, 1.5),
+          );
+
+          // No button guide inside the bottom dock (normal mode).
+          expect(
+            find.descendant(
+              of: bottomDockFinder,
+              matching: find.byType(TvKeycapHintBar),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: bottomDockFinder, matching: find.text('Select')),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: bottomDockFinder, matching: find.text('Hide')),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: bottomDockFinder, matching: find.text('MENU')),
+            findsNothing,
+          );
+
+          // Entering stepper adjust mode still keeps the footer absent.
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.select);
+          await tester.pump();
+          expect(
+            find.descendant(
+              of: bottomDockFinder,
+              matching: find.byType(TvKeycapHintBar),
+            ),
+            findsNothing,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.select);
+          await tester.pump();
+
+          // Hardware-safety invariant: zero blur or Opacity layers.
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(find.byType(Opacity), findsNothing);
+          expect(find.byType(AnimatedOpacity), findsNothing);
+
+          // Auto-hide HUD -> lyrics glide down to 27dp physical bottom overscan.
+          await tester.pump(kHudAutoHideDuration);
+          await tester.pump(const Duration(milliseconds: 300));
+          final Rect hiddenLyricsRect = tester.getRect(lyricsContainerFinder);
+          expect(540.0 - hiddenLyricsRect.bottom, closeTo(kOverscanVertical, 1.5));
+          expect(hiddenLyricsRect.left, closeTo(topRect.left, 0.5));
+          expect(hiddenLyricsRect.right, closeTo(topRect.right, 0.5));
+
+          await tester.pump(const Duration(seconds: 6));
+        },
+      );
+    }
+  });
+}
+
+class _NullLyricsRepository implements LyricsRepository {
+  const _NullLyricsRepository();
+
+  @override
+  Future<SyncedLyrics?> fetchSyncedLyrics({
+    required String videoId,
+    required String title,
+    String channelName = '',
+    int durationSec = 0,
+  }) async {
+    return null;
+  }
+}
+
+class _CompleterLyricsRepository implements LyricsRepository {
+  const _CompleterLyricsRepository(this._completer);
+
+  final Completer<SyncedLyrics?> _completer;
+
+  @override
+  Future<SyncedLyrics?> fetchSyncedLyrics({
+    required String videoId,
+    required String title,
+    String channelName = '',
+    int durationSec = 0,
+  }) =>
+      _completer.future;
+}
+
+class _FixedCaptionsRepository implements YouTubeCaptionsRepository {
+  const _FixedCaptionsRepository(this._captions);
+
+  final SyncedLyrics? _captions;
+
+  @override
+  Future<SyncedLyrics?> fetchCaptions({
+    required List<SubtitleCandidate> subtitles,
+    required String trackName,
+    String artistName = '',
+  }) async {
+    return _captions;
+  }
+}
+
+class _SubtitledFakeExtractor extends _WidgetFakeExtractor {
+  @override
+  Future<ResolvedStream> resolveStreams(String videoId) async {
+    return ResolvedStream(
+      videoId: videoId,
+      videoUrl: 'https://cdn/$videoId/video.mp4',
+      audioUrl: 'https://cdn/$videoId/audio.opus',
+      videoWidth: 1920,
+      videoHeight: 1080,
+      fps: 30,
+      videoCodec: 'avc1.640028',
+      audioCodec: 'opus',
+      audioBitrateBps: 160000,
+      isMerged: true,
+      extractedAt: DateTime.utc(2026, 12, 21),
+      subtitles: const <SubtitleCandidate>[
+        SubtitleCandidate(
+          url: 'https://www.youtube.com/api/timedtext?v=sync-1&lang=en',
+          languageTag: 'en',
+          displayLanguageName: 'English',
+          extension: 'vtt',
+          isAutoGenerated: false,
+        ),
+      ],
+    );
+  }
 }
 
 class _FixedWordSyncedLyricsRepository implements LyricsRepository {

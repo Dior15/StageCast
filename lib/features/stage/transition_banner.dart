@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants.dart';
 import '../../core/stage_theme.dart';
 import '../../core/tv_motion.dart';
+import '../../core/tv_ui_scale_box.dart';
 import '../queue/queue_models.dart';
 
 /// Full-width smart outro countdown banner rendered inside 48x27dp overscan
@@ -12,14 +13,17 @@ class TransitionBanner extends StatelessWidget {
     super.key,
     required this.transition,
     required this.hudVisible,
+    this.uiScale = 1.0,
   });
 
   final OutroTransition transition;
   final bool hudVisible;
+  final double uiScale;
 
   @override
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
+    final EdgeInsets overscan = tvOverscanPadding(uiScale);
     final QueueItem next = transition.nextTrack;
     final String bannerText =
         'UP NEXT: ${next.singerName} — ${next.title} | Key: ${formatKeyShort(next.semitoneOffset)}';
@@ -27,9 +31,9 @@ class TransitionBanner extends StatelessWidget {
     return AnimatedPositioned(
       duration: tvMotionDuration(context, kTvMotionStandard),
       curve: kTvCurveEnter,
-      top: hudVisible ? 96.0 : kOverscanVertical,
-      left: kOverscanHorizontal,
-      right: kOverscanHorizontal,
+      top: hudVisible ? overscan.top + 69.0 : overscan.top,
+      left: overscan.left,
+      right: overscan.right,
       child: IgnorePointer(
         child: ExcludeFocus(
           child: ClipRRect(

@@ -1214,6 +1214,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
         !_drawerOpen &&
         !_searchOpen &&
         !_settingsOpen &&
+        settings.remoteServerEnabled &&
         state.showQrBadge;
     final bool showDrawer = _drawerOpen && !_searchOpen && !_settingsOpen;
     final bool showSearch = _searchOpen && !_settingsOpen;
@@ -1393,6 +1394,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                       ),
                       child: _buildPlaybackHudTopBar(
                         theme,
+                        settings,
                         state,
                       ),
                     ),
@@ -1741,8 +1743,16 @@ class _StageScreenState extends ConsumerState<StageScreen>
     final HomeFeedState homeFeed = ref.watch(homeFeedProvider);
     final Set<String> queuedVideoIds =
         state.queue.map((QueueItem q) => q.videoId).toSet();
+    final Set<String> recentVideoIds = state.recentFavorites
+        .map((RecentFavorite fav) => fav.videoId.trim())
+        .where((String id) => id.isNotEmpty)
+        .toSet();
+    final List<YoutubeTrack> visibleKaraoke =
+        homeFeed.visibleKaraokeTracks(recentVideoIds);
+    final List<YoutubeTrack> visibleSongs =
+        homeFeed.visibleSongTracks(recentVideoIds);
 
-    final List<HomeShelfCardData> karaokeItems = homeFeed.karaokeTracks
+    final List<HomeShelfCardData> karaokeItems = visibleKaraoke
         .map(
           (YoutubeTrack t) => HomeShelfCardData(
             track: t,
@@ -1753,7 +1763,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
         )
         .toList(growable: false);
 
-    final List<HomeShelfCardData> songItems = homeFeed.songTracks
+    final List<HomeShelfCardData> songItems = visibleSongs
         .map(
           (YoutubeTrack t) => HomeShelfCardData(
             track: t,
@@ -2372,6 +2382,17 @@ class _StageScreenState extends ConsumerState<StageScreen>
                           items: karaokeItems,
                           isLoading: homeFeed.isLoadingKaraoke,
                           errorMessage: homeFeed.karaokeError,
+                          emptyMessage:
+                              'All loaded karaoke videos are in Recent Plays.',
+                          canLoadMore:
+                              homeFeed.canLoadMoreKaraoke(recentVideoIds),
+                          isLoadingMore: homeFeed.isLoadingMoreKaraoke,
+                          loadMoreError: homeFeed.karaokeLoadMoreError,
+                          onLoadMore: () => unawaited(
+                            ref
+                                .read(homeFeedProvider.notifier)
+                                .loadMoreKaraoke(),
+                          ),
                           rowFocusNode: _karaokeRowFocusNode,
                           firstItemFocusNode: _firstKaraokeFocusNode,
                           queuedVideoIds: queuedVideoIds,
@@ -2399,6 +2420,15 @@ class _StageScreenState extends ConsumerState<StageScreen>
                           items: songItems,
                           isLoading: homeFeed.isLoadingSongs,
                           errorMessage: homeFeed.songsError,
+                          emptyMessage:
+                              'All loaded songs are in Recent Plays.',
+                          canLoadMore:
+                              homeFeed.canLoadMoreSongs(recentVideoIds),
+                          isLoadingMore: homeFeed.isLoadingMoreSongs,
+                          loadMoreError: homeFeed.songsLoadMoreError,
+                          onLoadMore: () => unawaited(
+                            ref.read(homeFeedProvider.notifier).loadMoreSongs(),
+                          ),
                           rowFocusNode: _songsRowFocusNode,
                           firstItemFocusNode: _firstSongFocusNode,
                           queuedVideoIds: queuedVideoIds,
@@ -2699,13 +2729,12 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
   Widget _buildPlaybackHudTopBar(
     StageTheme theme,
+    AppSettings settings,
     StageState state,
   ) {
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
-    final KaraokePlaybackState playback = state.playback;
     final QueueItem? track = state.currentTrack;
-    final bool hasTempoShift = (playback.tempo - 1.0).abs() >= 0.005;
     final String trackSubtitle =
         track != null ? '${track.singerName}  •  ${track.channelName}' : '';
     final String? lyricsSyncLabel = _lyricsSyncInfoLabel(state);
@@ -2849,36 +2878,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
               ),
             ),
             const SizedBox(width: 10),
-            _HudPill(
-              label: 'KEY ${formatSemitones(playback.semitones)}',
-              color: playback.semitones != 0
-                  ? theme.focusAccent
-                  : theme.textMuted,
-            ),
-            if (hasTempoShift) ...<Widget>[
-              const SizedBox(width: 6),
-              _HudPill(
-                label: '${playback.tempo.toStringAsFixed(2)}x',
-                color: theme.focusAccent,
-              ),
-            ],
-            if (track?.vocalCut ?? false) ...<Widget>[
-              const SizedBox(width: 6),
-              _HudPill(
-                label: track!.vocalVolume <= 0.005
-                    ? 'VOCAL CUT'
-                    : 'VOCALS ${formatVocalVolume(track.vocalVolume)}',
-                color: theme.statusAmber,
-              ),
-            ],
-            if (track?.lyricsEnabled ?? false) ...<Widget>[
-              const SizedBox(width: 6),
-              _HudPill(
-                label: 'LYRICS',
-                color: theme.focusAccent,
-              ),
-            ],
-            const SizedBox(width: 10),
             TvFocusButton(
               focusNode: _hudSearchFocusNode,
               label: 'Search',
@@ -2892,23 +2891,25 @@ class _StageScreenState extends ConsumerState<StageScreen>
               onFocusChange: (_) => _scheduleHudAutoHide(),
               onPressed: () => _openSearch(),
             ),
-            const SizedBox(width: 8),
-            TvFocusButton(
-              label: state.showQrBadge ? 'QR: ON' : 'QR: OFF',
-              icon: Icons.qr_code_2_rounded,
-              variant: TvButtonVariant.subtle,
-              selected: state.showQrBadge,
-              compact: true,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 11,
-                vertical: 7,
+            if (settings.remoteServerEnabled) ...<Widget>[
+              const SizedBox(width: 8),
+              TvFocusButton(
+                label: state.showQrBadge ? 'QR: ON' : 'QR: OFF',
+                icon: Icons.qr_code_2_rounded,
+                variant: TvButtonVariant.subtle,
+                selected: state.showQrBadge,
+                compact: true,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
+                ),
+                onFocusChange: (_) => _scheduleHudAutoHide(),
+                onPressed: () {
+                  controller.toggleQrBadge();
+                  _scheduleHudAutoHide();
+                },
               ),
-              onFocusChange: (_) => _scheduleHudAutoHide(),
-              onPressed: () {
-                controller.toggleQrBadge();
-                _scheduleHudAutoHide();
-              },
-            ),
+            ],
           ],
         ),
       ),

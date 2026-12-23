@@ -69,6 +69,21 @@ class _FakeExtractor implements StreamExtractorRepository {
   }
 
   @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    final List<YoutubeTrack> tracks = await search(
+      query,
+      karaokeOnly: karaokeOnly,
+      limit: limit,
+    );
+    return YoutubeSearchPage(tracks: tracks);
+  }
+
+  @override
   Future<ResolvedStream> resolveStreams(String videoId) async {
     return ResolvedStream(
       videoId: videoId,
@@ -425,6 +440,17 @@ void main() {
     expect(spyServer.stopCalls, equals(1));
     expect(find.text('Remote: OFF'), findsOneWidget);
 
+    // Corner QR Badge shows OFF & disabled while server is off, keeping saved preference.
+    expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
+    expect(
+      find.text('Off while Phone Remote Web Server is disabled.'),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.text('Corner QR Badge'));
+    await tester.tap(find.text('Corner QR Badge'));
+    await tester.pump();
+    expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
+
     // Verify Idle shows Solo TV Mode
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
@@ -442,6 +468,11 @@ void main() {
     expect(spyServer.startCalls, equals(1));
     expect(spyServer.lastStartPort, equals(8080));
     expect(find.text('Remote: ON'), findsOneWidget);
+    expect(
+      find.text('Show compact QR code in top-right during playback.'),
+      findsOneWidget,
+    );
+    expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
   });
 
   testWidgets(
@@ -872,5 +903,106 @@ void main() {
     await tester.pump();
     final ProviderContainer fixedContainer = await pumpStage(tester);
     await verifyThemeFocusFlow(fixedContainer);
+  });
+
+  testWidgets(
+      'Playback pane adjusts Vocal Cut Selectivity, sends native command, fits 1.20x scale, and resets',
+      (WidgetTester tester) async {
+    final List<MethodCall> calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+      calls.add(call);
+      if (call.method == 'getState') {
+        return const <String, Object?>{
+          'status': 'idle',
+          'isPlaying': false,
+          'positionMs': 0,
+          'durationMs': 0,
+          'semitones': 0,
+          'pitchMultiplier': 1.0,
+          'tempo': 1.0,
+          'videoWidth': 0,
+          'videoHeight': 0,
+          'isMergedStream': false,
+          'vocalBandGamma': 1.4,
+        };
+      }
+      return null;
+    });
+
+    final ProviderContainer container = await pumpStage(tester);
+    await container.read(appSettingsProvider.notifier).setUiScale(1.20);
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.tap(find.text('Playback'));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('Vocal Cut Selectivity'));
+    await tester.pump();
+    expect(find.text('1.4 Balanced'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    assertNoBlurOrOpacity();
+
+    final Finder bandStepper = find.ancestor(
+      of: find.text('Band'),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+      ),
+    );
+    final Finder decBtn = find.descendant(
+      of: bandStepper,
+      matching: find.text('-0.1'),
+    );
+    final Finder incBtn = find.descendant(
+      of: bandStepper,
+      matching: find.text('+0.1'),
+    );
+
+    await tester.ensureVisible(decBtn);
+    await tester.tap(decBtn);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.3));
+    expect(find.text('1.3 Tight'), findsWidgets);
+    expect(
+      calls.last.method,
+      equals('setVocalBandGamma'),
+    );
+    expect(
+      calls.last.arguments,
+      equals(<String, Object?>{'gamma': 1.3}),
+    );
+
+    await tester.tap(incBtn);
+    await tester.tap(incBtn);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.5));
+
+    await tester.tap(incBtn);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.6));
+    expect(find.text('1.6 Gentle'), findsWidgets);
+
+    // Reset All Settings restores 1.4 and sends setVocalBandGamma(1.4)
+    await tester.tap(find.text('Data & About'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Reset All Settings to Defaults'));
+    await tester.tap(find.text('Reset All Settings to Defaults'));
+    await tester.pump();
+    await tester.tap(find.text('Reset').last);
+    await tester.pump();
+
+    expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.4));
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVocalBandGamma' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['gamma'] == 1.4,
+      ),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(seconds: 3));
   });
 }

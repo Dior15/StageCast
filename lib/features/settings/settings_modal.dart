@@ -895,11 +895,16 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
         _ToggleSettingCard(
           icon: Icons.qr_code_2_rounded,
           title: 'Corner QR Badge',
-          subtitle: 'Show compact QR code in top-right during playback.',
-          enabled: settings.showCornerQrBadge,
-          onPressed: () async {
-            await controller.setShowCornerQrBadge(!settings.showCornerQrBadge);
-          },
+          subtitle: serverOn
+              ? 'Show compact QR code in top-right during playback.'
+              : 'Off while Phone Remote Web Server is disabled.',
+          enabled: serverOn && settings.showCornerQrBadge,
+          onPressed: serverOn
+              ? () async {
+                  await controller
+                      .setShowCornerQrBadge(!settings.showCornerQrBadge);
+                }
+              : null,
         ),
       ],
     );
@@ -981,6 +986,50 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 ),
                 onReset: () {
                   unawaited(controller.setDefaultAvSyncOffsetMs(0));
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
+        // Vocal Cut Selectivity stepper
+        _SettingCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _SettingHeader(
+                title: 'Vocal Cut Selectivity',
+                subtitle:
+                    'Lower cuts dense choruses harder; higher keeps instruments fuller',
+                valueText: formatVocalBandGamma(settings.vocalBandGamma),
+                highlighted:
+                    (settings.vocalBandGamma - kDefaultVocalBandGamma).abs() >=
+                        0.01,
+              ),
+              const SizedBox(height: 10),
+              TvStepperPill(
+                label: 'Band',
+                valueText: formatVocalBandGamma(settings.vocalBandGamma),
+                decrementLabel: '-0.1',
+                incrementLabel: '+0.1',
+                isModified:
+                    (settings.vocalBandGamma - kDefaultVocalBandGamma).abs() >=
+                        0.01,
+                canDecrement:
+                    settings.vocalBandGamma > kMinVocalBandGamma + 0.001,
+                canIncrement:
+                    settings.vocalBandGamma < kMaxVocalBandGamma - 0.001,
+                directHorizontalStep: true,
+                expand: true,
+                onDecrement: () =>
+                    unawaited(controller.stepVocalBandGamma(-1)),
+                onIncrement: () =>
+                    unawaited(controller.stepVocalBandGamma(1)),
+                onReset: () {
+                  unawaited(
+                    controller.setVocalBandGamma(kDefaultVocalBandGamma),
+                  );
                 },
               ),
             ],
@@ -1347,12 +1396,13 @@ class _ToggleSettingCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final bool enabled;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
+    final bool isInteractive = onPressed != null;
     return TvFocusCard(
       focusNode: focusNode,
       selected: enabled,
@@ -1388,7 +1438,7 @@ class _ToggleSettingCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: theme.textPrimary,
+                    color: isInteractive ? theme.textPrimary : theme.textMuted,
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                   ),

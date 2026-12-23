@@ -22,6 +22,7 @@ void main() {
     expect(defaults.smartOutroSkipEnabled, isTrue);
     expect(defaults.preloadNextTrackEnabled, isTrue);
     expect(defaults.defaultAvSyncOffsetMs, equals(0));
+    expect(defaults.vocalBandGamma, equals(kDefaultVocalBandGamma));
     expect(defaults.keepScreenAwake, isTrue);
   });
 
@@ -39,6 +40,7 @@ void main() {
       smartOutroSkipEnabled: false,
       preloadNextTrackEnabled: false,
       defaultAvSyncOffsetMs: -75,
+      vocalBandGamma: 1.1,
       keepScreenAwake: false,
     );
 
@@ -62,6 +64,7 @@ void main() {
       'smartOutroSkipEnabled': 'false',
       'preloadNextTrackEnabled': false,
       'defaultAvSyncOffsetMs': 312,
+      'vocalBandGamma': 9.9,
       'keepScreenAwake': 'no',
     });
 
@@ -77,7 +80,11 @@ void main() {
     expect(restored.smartOutroSkipEnabled, isTrue);
     expect(restored.preloadNextTrackEnabled, isFalse);
     expect(restored.defaultAvSyncOffsetMs, equals(250));
+    expect(restored.vocalBandGamma, equals(1.8));
     expect(restored.keepScreenAwake, isTrue);
+    expect(clampAndRoundVocalBandGamma(0.2), equals(1.0));
+    expect(clampAndRoundVocalBandGamma(1.26), equals(1.3));
+    expect(clampAndRoundVocalBandGamma(double.nan), equals(kDefaultVocalBandGamma));
   });
 
   test('SettingsController persists updates via MemorySettingsStorage', () async {
@@ -98,6 +105,7 @@ void main() {
     await controller.stepLyricsHighlightMode(1);
     await controller.setHudAutoHideSeconds(0);
     await controller.setPreloadNextTrackEnabled(false);
+    await controller.setVocalBandGamma(1.2, syncPlayer: false);
 
     expect(storage.snapshot, isNotNull);
     final ProviderContainer fresh = ProviderContainer(
@@ -115,5 +123,6 @@ void main() {
     expect(hydrated.lyricsHighlightMode, equals(LyricsHighlightMode.word));
     expect(hydrated.hudAutoHideSeconds, equals(0));
     expect(hydrated.preloadNextTrackEnabled, isFalse);
+    expect(hydrated.vocalBandGamma, equals(1.2));
   });
 }

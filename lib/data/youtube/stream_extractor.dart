@@ -134,6 +134,20 @@ class AudioStreamCandidate {
   final bool isDefaultTrack;
 }
 
+/// A single page of YouTube search results with an optional continuation token.
+@immutable
+class YoutubeSearchPage {
+  const YoutubeSearchPage({
+    required this.tracks,
+    this.nextPageToken,
+  });
+
+  final List<YoutubeTrack> tracks;
+  final String? nextPageToken;
+
+  bool get hasMore => nextPageToken != null && nextPageToken!.isNotEmpty;
+}
+
 /// Abstract extraction boundary so YouTube extraction can be swapped or faked
 /// in tests without touching UI or queue logic.
 abstract class StreamExtractorRepository {
@@ -141,6 +155,13 @@ abstract class StreamExtractorRepository {
     String query, {
     bool karaokeOnly = true,
     int limit = 20,
+  });
+
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
   });
 
   Future<ResolvedStream> resolveStreams(String videoId);
@@ -360,24 +381,7 @@ class NewPipeStreamExtractor implements StreamExtractorRepository {
           'limit': limit,
         },
       );
-      if (rawResults == null) return const <YoutubeTrack>[];
-
-      final List<YoutubeTrack> tracks = <YoutubeTrack>[];
-      for (final Object? entry in rawResults) {
-        if (entry is! Map<Object?, Object?>) continue;
-        final String videoId = (entry['videoId'] as String?)?.trim() ?? '';
-        if (videoId.isEmpty) continue;
-        tracks.add(
-          YoutubeTrack(
-            videoId: videoId,
-            title: (entry['title'] as String?) ?? '',
-            channelName: (entry['channelName'] as String?) ?? '',
-            durationSec: (entry['durationSec'] as num?)?.toInt() ?? 0,
-            thumbnailUrl: (entry['thumbnailUrl'] as String?) ?? '',
-          ),
-        );
-      }
-      return List<YoutubeTrack>.unmodifiable(tracks);
+      return _parseTrackList(rawResults);
     } on PlatformException catch (e) {
       throw StreamExtractionException(
         e.message?.trim().isNotEmpty == true
@@ -389,6 +393,79 @@ class NewPipeStreamExtractor implements StreamExtractorRepository {
         'Native NewPipeExtractor is only available on Android.',
       );
     }
+  }
+
+  @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    final String effectiveQuery = buildYoutubeSearchQuery(
+      query,
+      karaokeOnly: karaokeOnly,
+    );
+    if (effectiveQuery.isEmpty) {
+      return const YoutubeSearchPage(tracks: <YoutubeTrack>[]);
+    }
+
+    final String trimmedToken = pageToken?.trim() ?? '';
+    final Map<String, Object?> args = <String, Object?>{
+      'query': effectiveQuery,
+      'limit': limit,
+      if (trimmedToken.isNotEmpty) 'pageToken': trimmedToken,
+    };
+
+    try {
+      final Map<Object?, Object?>? payload =
+          await _methodChannel.invokeMapMethod<Object?, Object?>(
+        'searchPage',
+        args,
+      );
+      if (payload == null) {
+        return const YoutubeSearchPage(tracks: <YoutubeTrack>[]);
+      }
+
+      final List<YoutubeTrack> tracks = _parseTrackList(payload['items']);
+      final String? rawToken = (payload['nextPageToken'] as String?)?.trim();
+      return YoutubeSearchPage(
+        tracks: tracks,
+        nextPageToken:
+            (rawToken != null && rawToken.isNotEmpty) ? rawToken : null,
+      );
+    } on PlatformException catch (e) {
+      throw StreamExtractionException(
+        e.message?.trim().isNotEmpty == true
+            ? e.message!.trim()
+            : 'YouTube search failed.',
+      );
+    } on MissingPluginException {
+      throw const StreamExtractionException(
+        'Native NewPipeExtractor is only available on Android.',
+      );
+    }
+  }
+
+  static List<YoutubeTrack> _parseTrackList(Object? rawResults) {
+    if (rawResults is! List<Object?>) return const <YoutubeTrack>[];
+
+    final List<YoutubeTrack> tracks = <YoutubeTrack>[];
+    for (final Object? entry in rawResults) {
+      if (entry is! Map<Object?, Object?>) continue;
+      final String videoId = (entry['videoId'] as String?)?.trim() ?? '';
+      if (videoId.isEmpty) continue;
+      tracks.add(
+        YoutubeTrack(
+          videoId: videoId,
+          title: (entry['title'] as String?) ?? '',
+          channelName: (entry['channelName'] as String?) ?? '',
+          durationSec: (entry['durationSec'] as num?)?.toInt() ?? 0,
+          thumbnailUrl: (entry['thumbnailUrl'] as String?) ?? '',
+        ),
+      );
+    }
+    return List<YoutubeTrack>.unmodifiable(tracks);
   }
 
   @override
@@ -567,6 +644,52 @@ class RetryingStreamExtractor implements StreamExtractorRepository {
           query,
           karaokeOnly: karaokeOnly,
           limit: limit,
+        );
+      } catch (e, st) {
+        lastError = e;
+        lastStackTrace = st;
+        if (attempt >= attempts || !_isRetryableError(e)) {
+          throw StreamExtractionException(
+            toUserFacingErrorMessage(
+              e,
+              fallback: 'YouTube search failed. Please try again.',
+              stackTrace: st,
+            ),
+          );
+        }
+        if (retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay);
+        }
+      }
+    }
+
+    throw StreamExtractionException(
+      toUserFacingErrorMessage(
+        lastError ?? const StreamExtractionException('YouTube search failed.'),
+        fallback: 'YouTube search failed. Please try again.',
+        stackTrace: lastStackTrace,
+      ),
+    );
+  }
+
+  @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    final int attempts = maxAttempts < 1 ? 1 : maxAttempts;
+    Object? lastError;
+    StackTrace? lastStackTrace;
+
+    for (int attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await inner.searchPage(
+          query,
+          karaokeOnly: karaokeOnly,
+          limit: limit,
+          pageToken: pageToken,
         );
       } catch (e, st) {
         lastError = e;

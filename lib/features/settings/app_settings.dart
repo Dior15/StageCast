@@ -64,6 +64,13 @@ int clampAndRoundAvSync(int offsetMs) {
   return rounded.clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs);
 }
 
+double clampAndRoundVocalBandGamma(double gamma) {
+  if (gamma.isNaN || gamma.isInfinite) return kDefaultVocalBandGamma;
+  final double clamped = gamma.clamp(kMinVocalBandGamma, kMaxVocalBandGamma);
+  final double rounded = (clamped * 10).round() / 10.0;
+  return rounded.clamp(kMinVocalBandGamma, kMaxVocalBandGamma);
+}
+
 /// Persisted StageCast TV preferences stored in `stagecast_settings.json`
 /// without altering the Drift SQLite schema.
 @immutable
@@ -81,6 +88,7 @@ class AppSettings {
     this.smartOutroSkipEnabled = true,
     this.preloadNextTrackEnabled = true,
     this.defaultAvSyncOffsetMs = 0,
+    this.vocalBandGamma = kDefaultVocalBandGamma,
     this.keepScreenAwake = true,
   });
 
@@ -98,6 +106,7 @@ class AppSettings {
   final bool smartOutroSkipEnabled;
   final bool preloadNextTrackEnabled;
   final int defaultAvSyncOffsetMs;
+  final double vocalBandGamma;
   final bool keepScreenAwake;
 
   StageTheme get theme => StageTheme.fromId(themeId);
@@ -118,6 +127,7 @@ class AppSettings {
     bool? smartOutroSkipEnabled,
     bool? preloadNextTrackEnabled,
     int? defaultAvSyncOffsetMs,
+    double? vocalBandGamma,
     bool? keepScreenAwake,
   }) {
     return AppSettings(
@@ -157,6 +167,9 @@ class AppSettings {
       defaultAvSyncOffsetMs: defaultAvSyncOffsetMs != null
           ? clampAndRoundAvSync(defaultAvSyncOffsetMs)
           : this.defaultAvSyncOffsetMs,
+      vocalBandGamma: vocalBandGamma != null
+          ? clampAndRoundVocalBandGamma(vocalBandGamma)
+          : this.vocalBandGamma,
       keepScreenAwake: keepScreenAwake ?? this.keepScreenAwake,
     );
   }
@@ -174,6 +187,7 @@ class AppSettings {
         'smartOutroSkipEnabled': smartOutroSkipEnabled,
         'preloadNextTrackEnabled': preloadNextTrackEnabled,
         'defaultAvSyncOffsetMs': defaultAvSyncOffsetMs,
+        'vocalBandGamma': vocalBandGamma,
         'keepScreenAwake': keepScreenAwake,
       };
 
@@ -218,6 +232,11 @@ class AppSettings {
     final int defaultAvSyncOffsetMs =
         rawSync is num ? clampAndRoundAvSync(rawSync.round()) : 0;
 
+    final Object? rawVocalGamma = json['vocalBandGamma'];
+    final double vocalBandGamma = rawVocalGamma is num
+        ? clampAndRoundVocalBandGamma(rawVocalGamma.toDouble())
+        : kDefaultVocalBandGamma;
+
     return AppSettings(
       themeId: themeId,
       uiScale: uiScale,
@@ -241,6 +260,7 @@ class AppSettings {
           ? json['preloadNextTrackEnabled']! as bool
           : true,
       defaultAvSyncOffsetMs: defaultAvSyncOffsetMs,
+      vocalBandGamma: vocalBandGamma,
       keepScreenAwake: json['keepScreenAwake'] is bool
           ? json['keepScreenAwake']! as bool
           : true,
@@ -263,6 +283,7 @@ class AppSettings {
         other.smartOutroSkipEnabled == smartOutroSkipEnabled &&
         other.preloadNextTrackEnabled == preloadNextTrackEnabled &&
         other.defaultAvSyncOffsetMs == defaultAvSyncOffsetMs &&
+        other.vocalBandGamma == vocalBandGamma &&
         other.keepScreenAwake == keepScreenAwake;
   }
 
@@ -280,6 +301,7 @@ class AppSettings {
         smartOutroSkipEnabled,
         preloadNextTrackEnabled,
         defaultAvSyncOffsetMs,
+        vocalBandGamma,
         keepScreenAwake,
       );
 }

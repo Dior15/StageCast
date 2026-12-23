@@ -3,12 +3,18 @@ package com.stagecast.tv.extractor
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
@@ -17,6 +23,7 @@ import org.schabi.newpipe.extractor.exceptions.PaidContentException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.linkhandler.LinkHandlerFactory
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
@@ -124,6 +131,38 @@ class NewPipeExtractorPlugin private constructor() : MethodChannel.MethodCallHan
                 }
             }
 
+            "searchPage" -> {
+                val query = call.argument<String>("query")?.trim().orEmpty()
+                val limit = (call.argument<Number>("limit")?.toInt() ?: 20).coerceIn(1, 50)
+                val pageToken = call.argument<String>("pageToken")?.trim()
+                if (query.isEmpty()) {
+                    result.success(
+                        mapOf(
+                            "items" to emptyList<Map<String, Any?>>(),
+                            "nextPageToken" to null,
+                        ),
+                    )
+                    return
+                }
+                executor.execute {
+                    try {
+                        ensureInitialized()
+                        val payload = searchYouTubePage(query, limit, pageToken)
+                        postSuccess(result, payload)
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(TAG, "Invalid search page token for query='$query'", e)
+                        postError(result, "INVALID_ARGS", "Invalid search page token.")
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "YouTube paginated search failed for query='$query'", t)
+                        postError(
+                            result,
+                            "SEARCH_ERROR",
+                            friendlyErrorMessage(t, "YouTube search failed. Please try again."),
+                        )
+                    }
+                }
+            }
+
             "resolveStreams" -> {
                 val videoId = call.argument<String>("videoId")?.trim().orEmpty()
                 if (videoId.isEmpty()) {
@@ -158,10 +197,48 @@ class NewPipeExtractorPlugin private constructor() : MethodChannel.MethodCallHan
             "",
         )
         val searchInfo = SearchInfo.getInfo(youtube, handler)
-        val linkFactory = youtube.streamLHFactory
+        return mapSearchItems(searchInfo.relatedItems, limit, youtube.streamLHFactory)
+    }
 
+    private fun searchYouTubePage(
+        query: String,
+        limit: Int,
+        pageToken: String?,
+    ): Map<String, Any?> {
+        val youtube = ServiceList.YouTube
+        val handler = youtube.searchQHFactory.fromQuery(
+            query,
+            listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
+            "",
+        )
+        val items: List<InfoItem>
+        val nextPage: Page?
+        if (pageToken.isNullOrBlank()) {
+            val searchInfo = SearchInfo.getInfo(youtube, handler)
+            items = searchInfo.relatedItems
+            nextPage = if (searchInfo.hasNextPage()) searchInfo.nextPage else null
+        } else {
+            val page = deserializePage(pageToken)
+            if (!Page.isValid(page)) {
+                throw IllegalArgumentException("Invalid search page token.")
+            }
+            val more = SearchInfo.getMoreItems(youtube, handler, page)
+            items = more.items
+            nextPage = if (more.hasNextPage()) more.nextPage else null
+        }
+        return mapOf(
+            "items" to mapSearchItems(items, limit, youtube.streamLHFactory),
+            "nextPageToken" to serializePage(nextPage),
+        )
+    }
+
+    private fun mapSearchItems(
+        items: List<InfoItem>,
+        limit: Int,
+        linkFactory: LinkHandlerFactory,
+    ): List<Map<String, Any?>> {
         val results = ArrayList<Map<String, Any?>>(limit)
-        for (item in searchInfo.relatedItems) {
+        for (item in items) {
             if (results.size >= limit) break
             if (item !is StreamInfoItem) continue
             if (item.streamType == StreamType.LIVE_STREAM ||
@@ -186,6 +263,74 @@ class NewPipeExtractorPlugin private constructor() : MethodChannel.MethodCallHan
             )
         }
         return results
+    }
+
+    private fun serializePage(page: Page?): String? {
+        if (!Page.isValid(page)) return null
+        val json = JSONObject()
+        if (page!!.url != null) {
+            json.put("url", page.url)
+        }
+        if (page.id != null) {
+            json.put("id", page.id)
+        }
+        val ids = page.ids
+        if (ids != null) {
+            val idsArray = JSONArray()
+            for (entry in ids) {
+                idsArray.put(entry)
+            }
+            json.put("ids", idsArray)
+        }
+        val cookies = page.cookies
+        if (cookies != null) {
+            val cookiesObj = JSONObject()
+            for ((k, v) in cookies) {
+                cookiesObj.put(k, v)
+            }
+            json.put("cookies", cookiesObj)
+        }
+        val body = page.body
+        if (body != null) {
+            json.put("body", Base64.encodeToString(body, Base64.NO_WRAP))
+        }
+        return json.toString()
+    }
+
+    private fun deserializePage(token: String): Page {
+        return try {
+            val json = JSONObject(token)
+            val url = if (json.has("url") && !json.isNull("url")) json.getString("url") else null
+            val id = if (json.has("id") && !json.isNull("id")) json.getString("id") else null
+            val ids = if (json.has("ids") && !json.isNull("ids")) {
+                val arr = json.getJSONArray("ids")
+                List(arr.length()) { index -> arr.getString(index) }
+            } else {
+                null
+            }
+            val cookies = if (json.has("cookies") && !json.isNull("cookies")) {
+                val obj = json.getJSONObject("cookies")
+                val map = LinkedHashMap<String, String>(obj.length())
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = obj.getString(key)
+                }
+                map
+            } else {
+                null
+            }
+            val body = if (json.has("body") && !json.isNull("body")) {
+                Base64.decode(json.getString("body"), Base64.NO_WRAP)
+            } else {
+                null
+            }
+            Page(url, id, ids, cookies, body)
+        } catch (e: JSONException) {
+            throw IllegalArgumentException("Malformed search page token.", e)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("Malformed search page token.", e)
+        }
     }
 
     private fun resolveYouTubeStreams(videoId: String): Map<String, Any?> {

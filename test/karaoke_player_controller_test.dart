@@ -40,6 +40,7 @@ void main() {
           'isMergedStream': true,
           'vocalCut': true,
           'vocalVolume': 0.25,
+          'vocalBandGamma': 1.2,
           'lyricsActive': true,
           'avSyncOffsetMs': 50,
           'errorMessage': null,
@@ -60,6 +61,7 @@ void main() {
       expect(state.isMergedStream, isTrue);
       expect(state.vocalCutEnabled, isTrue);
       expect(state.vocalVolume, closeTo(0.25, 1e-6));
+      expect(state.vocalBandGamma, closeTo(1.2, 1e-6));
       expect(state.lyricsActive, isTrue);
       expect(state.avSyncOffsetMs, 50);
       expect(state.errorMessage, isNull);
@@ -295,6 +297,22 @@ void main() {
 
       await controller.stepAvSyncOffset(25);
       expect(controller.value.avSyncOffsetMs, -225);
+    });
+
+    test('setVocalBandGamma clamps to [1.0, 1.8], rounds, and updates state',
+        () async {
+      await controller.setVocalBandGamma(0.3);
+      expect(recordedCalls.last.method, 'setVocalBandGamma');
+      expect(recordedCalls.last.arguments, <String, Object?>{'gamma': 1.0});
+      expect(controller.value.vocalBandGamma, 1.0);
+
+      await controller.setVocalBandGamma(2.5);
+      expect(recordedCalls.last.arguments, <String, Object?>{'gamma': 1.8});
+      expect(controller.value.vocalBandGamma, 1.8);
+
+      await controller.setVocalBandGamma(1.24);
+      expect(recordedCalls.last.arguments, <String, Object?>{'gamma': 1.2});
+      expect(controller.value.vocalBandGamma, 1.2);
     });
 
     test('playSfx validates allowed IDs and invokes native channel', () async {

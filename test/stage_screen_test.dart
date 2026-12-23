@@ -22,6 +22,7 @@ import 'package:stagecast/features/settings/settings_controller.dart';
 import 'package:stagecast/features/settings/settings_modal.dart';
 import 'package:stagecast/features/settings/settings_storage.dart';
 import 'package:stagecast/features/stage/home_feed_controller.dart';
+import 'package:stagecast/features/stage/home_video_shelf.dart';
 import 'package:stagecast/features/stage/lyrics_overlay.dart';
 import 'package:stagecast/features/stage/stage_screen.dart';
 import 'package:stagecast/features/stage/transition_banner.dart';
@@ -62,6 +63,10 @@ class _WidgetFakeExtractor implements StreamExtractorRepository {
   String? lastQuery;
   bool? lastKaraokeOnly;
   Object? resolveError;
+  List<YoutubeTrack>? karaokePage2;
+  List<YoutubeTrack>? songsPage2;
+  Object? karaokeLoadMoreError;
+  Object? songsLoadMoreError;
 
   @override
   Future<List<YoutubeTrack>> search(
@@ -69,60 +74,100 @@ class _WidgetFakeExtractor implements StreamExtractorRepository {
     bool karaokeOnly = true,
     int limit = 20,
   }) async {
+    final YoutubeSearchPage page = await searchPage(
+      query,
+      karaokeOnly: karaokeOnly,
+      limit: limit,
+    );
+    return page.tracks;
+  }
+
+  @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
     if (query == kHomeKaraokeQuery) {
-      return const <YoutubeTrack>[
-        YoutubeTrack(
-          videoId: 'hk-1',
-          title: 'Sweet Caroline (Karaoke)',
-          channelName: 'Sing King',
-          durationSec: 205,
-          thumbnailUrl: 'https://example.invalid/hk1.jpg',
-        ),
-        YoutubeTrack(
-          videoId: 'hk-2',
-          title: 'Mr. Brightside (Karaoke)',
-          channelName: 'Karafun',
-          durationSec: 222,
-          thumbnailUrl: 'https://example.invalid/hk2.jpg',
-        ),
-      ];
+      if (pageToken == 'hk-page-2') {
+        final Object? error = karaokeLoadMoreError;
+        if (error != null) throw error;
+        return YoutubeSearchPage(
+          tracks: karaokePage2 ?? const <YoutubeTrack>[],
+        );
+      }
+      final bool hasMore =
+          karaokePage2 != null || karaokeLoadMoreError != null;
+      return YoutubeSearchPage(
+        tracks: const <YoutubeTrack>[
+          YoutubeTrack(
+            videoId: 'hk-1',
+            title: 'Sweet Caroline (Karaoke)',
+            channelName: 'Sing King',
+            durationSec: 205,
+            thumbnailUrl: 'https://example.invalid/hk1.jpg',
+          ),
+          YoutubeTrack(
+            videoId: 'hk-2',
+            title: 'Mr. Brightside (Karaoke)',
+            channelName: 'Karafun',
+            durationSec: 222,
+            thumbnailUrl: 'https://example.invalid/hk2.jpg',
+          ),
+        ],
+        nextPageToken: hasMore ? 'hk-page-2' : null,
+      );
     }
     if (query == kHomeSongsQuery) {
-      return const <YoutubeTrack>[
-        YoutubeTrack(
-          videoId: 'hs-1',
-          title: 'Blinding Lights - The Weeknd',
-          channelName: 'The Weeknd',
-          durationSec: 200,
-          thumbnailUrl: 'https://example.invalid/hs1.jpg',
-        ),
-        YoutubeTrack(
-          videoId: 'hs-2',
-          title: 'Shallow - Lady Gaga',
-          channelName: 'Lady Gaga',
-          durationSec: 216,
-          thumbnailUrl: 'https://example.invalid/hs2.jpg',
-        ),
-      ];
+      if (pageToken == 'hs-page-2') {
+        final Object? error = songsLoadMoreError;
+        if (error != null) throw error;
+        return YoutubeSearchPage(
+          tracks: songsPage2 ?? const <YoutubeTrack>[],
+        );
+      }
+      final bool hasMore = songsPage2 != null || songsLoadMoreError != null;
+      return YoutubeSearchPage(
+        tracks: const <YoutubeTrack>[
+          YoutubeTrack(
+            videoId: 'hs-1',
+            title: 'Blinding Lights - The Weeknd',
+            channelName: 'The Weeknd',
+            durationSec: 200,
+            thumbnailUrl: 'https://example.invalid/hs1.jpg',
+          ),
+          YoutubeTrack(
+            videoId: 'hs-2',
+            title: 'Shallow - Lady Gaga',
+            channelName: 'Lady Gaga',
+            durationSec: 216,
+            thumbnailUrl: 'https://example.invalid/hs2.jpg',
+          ),
+        ],
+        nextPageToken: hasMore ? 'hs-page-2' : null,
+      );
     }
     lastQuery = query;
     lastKaraokeOnly = karaokeOnly;
-    return const <YoutubeTrack>[
-      YoutubeTrack(
-        videoId: 'yt-1',
-        title: 'Bohemian Rhapsody (Karaoke)',
-        channelName: 'Sing King',
-        durationSec: 354,
-        thumbnailUrl: 'https://example.invalid/thumb1.jpg',
-      ),
-      YoutubeTrack(
-        videoId: 'yt-2',
-        title: "Don't Stop Believin' (Karaoke)",
-        channelName: 'Karafun',
-        durationSec: 251,
-        thumbnailUrl: 'https://example.invalid/thumb2.jpg',
-      ),
-    ];
+    return const YoutubeSearchPage(
+      tracks: <YoutubeTrack>[
+        YoutubeTrack(
+          videoId: 'yt-1',
+          title: 'Bohemian Rhapsody (Karaoke)',
+          channelName: 'Sing King',
+          durationSec: 354,
+          thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+        ),
+        YoutubeTrack(
+          videoId: 'yt-2',
+          title: "Don't Stop Believin' (Karaoke)",
+          channelName: 'Karafun',
+          durationSec: 251,
+          thumbnailUrl: 'https://example.invalid/thumb2.jpg',
+        ),
+      ],
+    );
   }
 
   @override
@@ -572,12 +617,16 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // +1 st
     await tester.pump();
     await tester.pump();
-    expect(find.text('KEY +1 st'), findsOneWidget);
+    expect(player.value.semitones, equals(1));
+    expect(find.text('+1 st'), findsOneWidget);
+    expect(find.text('KEY +1 st'), findsNothing);
     expect(find.text('Key: +1 st'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // Reset to 0 st
     await tester.pump();
     await tester.pump();
-    expect(find.text('KEY 0 st'), findsOneWidget);
+    expect(player.value.semitones, equals(0));
+    expect(find.text('0 st'), findsOneWidget);
+    expect(find.text('KEY 0 st'), findsNothing);
     expect(find.text('Key: 0 st'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.select); // Exit adjust mode
     await tester.pump();
@@ -665,6 +714,178 @@ void main() {
   });
 
   testWidgets(
+      'hides QR controls/badge when web server is off and removes all HUD top-bar pills',
+      (WidgetTester tester) async {
+    const RemoteServerInfo info = RemoteServerInfo(
+      isRunning: true,
+      lanIp: '192.168.1.42',
+      port: 8080,
+      connectedClients: 0,
+    );
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final MemorySettingsStorage storage = MemorySettingsStorage();
+    await storage.save(
+      const AppSettings(
+        remoteServerEnabled: false,
+        showCornerQrBadge: true,
+      ).toJson(),
+    );
+
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+        settingsStorageProvider.overrideWithValue(storage),
+        localRemoteServerProvider.overrideWith(
+          (Ref ref) => _NoopLocalRemoteServer(
+            extractor: fakeExtractor,
+            stageController: ref.read(stageControllerProvider.notifier),
+            readStageState: () => ref.read(stageControllerProvider),
+          ),
+        ),
+        remoteServerInfoProvider.overrideWith(
+          () => _FixedServerInfoNotifier(info),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(appSettingsProvider.notifier).hydrate();
+    await container
+        .read(stageControllerProvider.notifier)
+        .applySavedSettings(container.read(appSettingsProvider));
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final StageController stageController =
+        container.read(stageControllerProvider.notifier);
+    await stageController.playNow(
+      const YoutubeTrack(
+        videoId: 'yt-1',
+        title: 'Bohemian Rhapsody (Karaoke)',
+        channelName: 'Sing King',
+        durationSec: 354,
+        thumbnailUrl: 'https://example.invalid/thumb1.jpg',
+      ),
+    );
+    await stageController.setPitch(1);
+    await stageController.setTempo(1.10);
+    await stageController.setVocalCut(true);
+    await stageController.setLyricsEnabled(true);
+    player.value = player.value.copyWith(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 12000,
+      durationMs: 354000,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final Finder topBar =
+        find.byKey(const ValueKey<String>('playback_hud_top_bar'));
+    expect(topBar, findsOneWidget);
+
+    // QR toggle hidden when remote server is off.
+    expect(find.text('QR: ON'), findsNothing);
+    expect(find.text('QR: OFF'), findsNothing);
+
+    // All status pills removed from the HUD top bar even when active.
+    expect(
+      find.descendant(of: topBar, matching: find.text('KEY +1 st')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: topBar, matching: find.text('1.10x')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: topBar, matching: find.text('VOCAL CUT')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: topBar, matching: find.text('LYRICS')),
+      findsNothing,
+    );
+
+    // D-pad top row traversal moves cleanly between Minimize and Search.
+    String? focusedText() {
+      final BuildContext? ctx = FocusManager.instance.primaryFocus?.context;
+      if (ctx == null) return null;
+      final Finder textFinder = find.descendant(
+        of: find.byWidget(ctx.widget),
+        matching: find.byType(Text),
+      );
+      if (textFinder.evaluate().isEmpty) return null;
+      return tester.widget<Text>(textFinder.first).data;
+    }
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp); // Transport -> Top
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // -> Search
+    await tester.pump();
+    expect(focusedText(), equals('Search'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // Stays at Search
+    await tester.pump();
+    expect(focusedText(), equals('Search'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft); // -> Minimize
+    await tester.pump();
+    expect(focusedText(), equals('Minimize'));
+
+    // Auto-hide HUD -> corner QR badge stays hidden while server is off.
+    await tester.pump(kHudAutoHideDuration);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('OK: HUD'), findsNothing);
+
+    // Drawer Audio & Sync tab omits Corner QR Badge toggle when server is off.
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Audio & Sync'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('Corner QR Badge:'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Re-enabling remote server restores HUD QR button and corner QR badge.
+    await container
+        .read(appSettingsProvider.notifier)
+        .setRemoteServerEnabled(true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('QR: ON'), findsOneWidget);
+
+    await tester.pump(kHudAutoHideDuration);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(QrImageView), findsOneWidget);
+
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
       'LyricsOverlay renders #B3000000 bar, 36sp/24sp lines, syncs cleanly, and uses zero blur/Opacity',
       (WidgetTester tester) async {
     await pumpStage(tester);
@@ -705,7 +926,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.byType(LyricsOverlay), findsOneWidget);
-    expect(find.text('LYRICS'), findsOneWidget);
+    expect(find.text('LYRICS'), findsNothing);
+    expect(find.text('Lyrics: ON'), findsOneWidget);
     expect(find.text('VOCAL CUT'), findsNothing);
     expect(find.text('Is this the real life?'), findsOneWidget);
     expect(find.text('Is this just fantasy?'), findsOneWidget);
@@ -1659,7 +1881,7 @@ void main() {
   });
 
   testWidgets(
-      'BACK from Home-launched non-first Karaoke and Songs cards restores exact shelf focus',
+      'BACK from Home-launched Karaoke and Songs cards moves them to RECENT PLAYS and focuses Recent Plays',
       (WidgetTester tester) async {
     await pumpStage(tester);
     await tester.pump(const Duration(milliseconds: 50));
@@ -1670,6 +1892,9 @@ void main() {
     await tester.tap(find.text('Mr. Brightside (Karaoke)'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
 
     player.value = const KaraokePlaybackState(
       status: KaraokePlaybackStatus.playing,
@@ -1679,7 +1904,7 @@ void main() {
     );
     await tester.pump();
 
-    // Hide HUD, then exit video -> focus returns to KARAOKE SUGGESTIONS:1 (not RECENT PLAYS or Header).
+    // Hide HUD, then exit video -> Mr. Brightside moved to RECENT PLAYS so focus lands on IdleRecent0.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1690,7 +1915,20 @@ void main() {
     expect(find.text('Press BACK again to exit'), findsNothing);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
-      equals('KARAOKE SUGGESTIONS:1'),
+      equals('IdleRecent0'),
+    );
+
+    // Mr. Brightside should only exist in RECENT PLAYS, not KARAOKE SUGGESTIONS.
+    final List<HomeVideoShelf> shelvesAfterKaraoke = tester
+        .widgetList<HomeVideoShelf>(find.byType(HomeVideoShelf))
+        .toList();
+    expect(
+      shelvesAfterKaraoke[0].items.map((HomeShelfCardData c) => c.track.videoId),
+      isNot(contains('hk-2')),
+    );
+    expect(
+      shelvesAfterKaraoke[2].items.map((HomeShelfCardData c) => c.track.videoId),
+      contains('hk-2'),
     );
 
     // 2. Play 2nd card in SONGS.
@@ -1699,6 +1937,9 @@ void main() {
     await tester.tap(find.text('Shallow - Lady Gaga'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
 
     player.value = const KaraokePlaybackState(
       status: KaraokePlaybackStatus.playing,
@@ -1708,7 +1949,7 @@ void main() {
     );
     await tester.pump();
 
-    // Hide HUD, then exit video -> focus returns to SONGS:1.
+    // Hide HUD, then exit video -> Shallow moved to RECENT PLAYS so focus lands on IdleRecent0.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -1719,7 +1960,19 @@ void main() {
     expect(find.text('Press BACK again to exit'), findsNothing);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
-      equals('SONGS:1'),
+      equals('IdleRecent0'),
+    );
+
+    final List<HomeVideoShelf> shelvesAfterSong = tester
+        .widgetList<HomeVideoShelf>(find.byType(HomeVideoShelf))
+        .toList();
+    expect(
+      shelvesAfterSong[1].items.map((HomeShelfCardData c) => c.track.videoId),
+      isNot(contains('hs-2')),
+    );
+    expect(
+      shelvesAfterSong[2].items.map((HomeShelfCardData c) => c.track.videoId),
+      contains('hs-2'),
     );
 
     // Next BACK on idle Home shows exit prompt.
@@ -1727,6 +1980,187 @@ void main() {
     await tester.pump();
     expect(find.text('Press BACK again to exit'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'hydrated Recent Plays are excluded from Karaoke and Songs shelves',
+      (WidgetTester tester) async {
+    await testDb.saveSingerSongPref(
+      singerName: 'Alex',
+      videoId: 'hk-1',
+      title: 'Sweet Caroline (Karaoke)',
+      semitoneOffset: 0,
+      tempoMultiplier: 1.0,
+      vocalCutDefault: false,
+      lyricsDefault: false,
+      channelName: 'Sing King',
+      durationSec: 205,
+      thumbnailUrl: 'https://example.invalid/hk1.jpg',
+    );
+    await testDb.saveSingerSongPref(
+      singerName: 'Sam',
+      videoId: 'hs-1',
+      title: 'Blinding Lights - The Weeknd',
+      semitoneOffset: 1,
+      tempoMultiplier: 1.0,
+      vocalCutDefault: false,
+      lyricsDefault: true,
+      channelName: 'The Weeknd',
+      durationSec: 200,
+      thumbnailUrl: 'https://example.invalid/hs1.jpg',
+    );
+
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(stageControllerProvider.notifier).hydrateFromDatabase();
+
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final List<HomeVideoShelf> shelves = tester
+        .widgetList<HomeVideoShelf>(find.byType(HomeVideoShelf))
+        .toList();
+    expect(shelves, hasLength(3));
+    expect(
+      shelves[0].items.map((HomeShelfCardData c) => c.track.videoId).toList(),
+      equals(<String>['hk-2']),
+    );
+    expect(
+      shelves[1].items.map((HomeShelfCardData c) => c.track.videoId).toList(),
+      equals(<String>['hs-2']),
+    );
+    expect(
+      shelves[2].items.map((HomeShelfCardData c) => c.track.videoId).toSet(),
+      equals(<String>{'hk-1', 'hs-1'}),
+    );
+  });
+
+  testWidgets(
+      'Load More button appears on Karaoke and Songs (not Recent Plays), appends items, moves focus, handles retry, and hides when exhausted',
+      (WidgetTester tester) async {
+    fakeExtractor.karaokeLoadMoreError =
+        const StreamExtractionException('Network hiccup');
+    fakeExtractor.karaokePage2 = const <YoutubeTrack>[
+      YoutubeTrack(
+        videoId: 'hk-3',
+        title: 'Livin on a Prayer (Karaoke)',
+        channelName: 'Sing King',
+        durationSec: 250,
+        thumbnailUrl: 'https://example.invalid/hk3.jpg',
+      ),
+    ];
+    fakeExtractor.songsPage2 = const <YoutubeTrack>[
+      YoutubeTrack(
+        videoId: 'hs-3',
+        title: 'As It Was - Harry Styles',
+        channelName: 'Harry Styles',
+        durationSec: 167,
+        thumbnailUrl: 'https://example.invalid/hs3.jpg',
+      ),
+    ];
+
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Only Karaoke and Songs show Load More; Recent Plays never does.
+    final Finder karaokeShelf = find.byWidgetPredicate(
+      (Widget w) => w is HomeVideoShelf && w.title == 'KARAOKE SUGGESTIONS',
+    );
+    final Finder songsShelf = find.byWidgetPredicate(
+      (Widget w) => w is HomeVideoShelf && w.title == 'SONGS',
+    );
+    final Finder recentShelf = find.byWidgetPredicate(
+      (Widget w) => w is HomeVideoShelf && w.title == 'RECENT PLAYS',
+    );
+
+    expect(
+      find.descendant(of: karaokeShelf, matching: find.text('Load More')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: songsShelf, matching: find.text('Load More')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: recentShelf, matching: find.text('Load More')),
+      findsNothing,
+    );
+
+    // Zero blur/Opacity widgets on Home with Load More cards.
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+
+    // Tapping Karaoke Load More on error shows Retry and keeps existing cards.
+    final Finder karaokeLoadMore =
+        find.descendant(of: karaokeShelf, matching: find.text('Load More'));
+    await tester.ensureVisible(karaokeLoadMore);
+    await tester.pump();
+    await tester.tap(karaokeLoadMore);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.descendant(of: karaokeShelf, matching: find.text('Retry')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: karaokeShelf,
+        matching: find.text('Sweet Caroline (Karaoke)'),
+      ),
+      findsOneWidget,
+    );
+
+    // Clear error and retry -> appends hk-3, moves focus to KARAOKE SUGGESTIONS:2, hides Load More.
+    fakeExtractor.karaokeLoadMoreError = null;
+    await tester.tap(
+      find.descendant(of: karaokeShelf, matching: find.text('Retry')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.descendant(
+        of: karaokeShelf,
+        matching: find.text('Livin on a Prayer (Karaoke)'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: karaokeShelf, matching: find.text('Load More')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: karaokeShelf, matching: find.text('Retry')),
+      findsNothing,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('KARAOKE SUGGESTIONS:2'),
+    );
   });
 
   testWidgets(
@@ -1849,7 +2283,7 @@ void main() {
     expect(find.byType(TvSearchModal), findsNothing);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
-      equals('IdleKaraoke0'),
+      equals('IdleRecent0'),
     );
 
     // Start again from Home, open Search from HUD, and Play Now a Search result.
@@ -1930,7 +2364,7 @@ void main() {
     expect(find.text('Press BACK again to exit'), findsNothing);
     expect(
       FocusManager.instance.primaryFocus?.debugLabel,
-      equals('KARAOKE SUGGESTIONS:1'),
+      equals('IdleRecent0'),
     );
 
     // Error when launched from Search -> first BACK returns to Search with focus on card.
@@ -2737,6 +3171,8 @@ void main() {
       expect(find.byType(KaraokeVideoSurface), findsNothing);
 
       // 4. Play Now from minimized Home maximizes.
+      await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
       await tester.tap(find.text('Mr. Brightside (Karaoke)'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
@@ -2931,6 +3367,204 @@ void main() {
           globalRectOf(tester, find.byType(LyricsOverlay));
       final Rect drawerRect = globalRectOf(tester, find.byType(StageDrawer));
       expect(drawerRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'expanding Stream Diagnostics while minimized auto-reveals full telemetry inside drawer viewport',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      tester.view.physicalSize = const Size(1280, 720);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.tap(find.text('Controls (0)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.tap(find.text('Audio & Sync'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final Finder scrollFinder = find.descendant(
+        of: find.byType(StageDrawer),
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(scrollFinder, findsOneWidget);
+
+      final Finder diagnosticsCardFinder = find.ancestor(
+        of: find.text('Stream Diagnostics'),
+        matching: find.byType(TvFocusCard),
+      );
+      final FocusNode diagnosticsFocusNode =
+          tester.widget<TvFocusCard>(diagnosticsCardFinder).focusNode!;
+      diagnosticsFocusNode.requestFocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('STREAM TELEMETRY'), findsOneWidget);
+      expect(find.text('Next Track'), findsOneWidget);
+
+      final Rect viewportRect = globalRectOf(tester, scrollFinder);
+      final Rect lyricsRect =
+          globalRectOf(tester, find.byType(LyricsOverlay));
+      final Rect headerRect =
+          globalRectOf(tester, find.text('STREAM TELEMETRY'));
+      final Rect lastRowRect = globalRectOf(tester, find.text('Next Track'));
+
+      expect(headerRect.top, greaterThanOrEqualTo(viewportRect.top - 0.5));
+      expect(lastRowRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 0.5));
+      expect(lastRowRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'tight minimized viewport anchors Stream Diagnostics header and scrolls via D-pad Up/Down',
+        (WidgetTester tester) async {
+      const SyncedLyrics twoLineLyrics = SyncedLyrics(
+        trackName: 'Sweet Caroline',
+        artistName: 'Neil Diamond',
+        lines: <LyricLine>[
+          LyricLine(
+            timestampMs: 0,
+            text:
+                'Where it began, I cannot begin to knowing, but then I know it is growing strong across the room',
+          ),
+          LyricLine(
+            timestampMs: 4000,
+            text: 'Good times never seemed so good, so good, so good',
+          ),
+        ],
+      );
+
+      tester.view.physicalSize = const Size(960, 540);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            streamExtractorProvider.overrideWithValue(fakeExtractor),
+            lyricsRepositoryProvider.overrideWithValue(
+              const _FixedWordSyncedLyricsRepository(twoLineLyrics),
+            ),
+            appDatabaseProvider.overrideWithValue(testDb),
+            karaokePlayerControllerProvider.overrideWithValue(player),
+            settingsStorageProvider
+                .overrideWithValue(MemorySettingsStorage()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const StageScreen(),
+          ),
+        ),
+      );
+      final ProviderContainer container =
+          ProviderScope.containerOf(tester.element(find.byType(StageScreen)));
+      await container.read(appSettingsProvider.notifier).setUiScale(1.20);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.ensureVisible(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.tap(find.text('Controls (0)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.tap(find.text('Audio & Sync'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final Finder scrollFinder = find.descendant(
+        of: find.byType(StageDrawer),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final Finder diagnosticsCardFinder = find.ancestor(
+        of: find.text('Stream Diagnostics'),
+        matching: find.byType(TvFocusCard),
+      );
+      final FocusNode diagnosticsFocusNode =
+          tester.widget<TvFocusCard>(diagnosticsCardFinder).focusNode!;
+      diagnosticsFocusNode.requestFocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Expand Stream Diagnostics.
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      final Rect viewportRect = globalRectOf(tester, scrollFinder);
+      final Rect expandedCardRect =
+          globalRectOf(tester, diagnosticsCardFinder);
+      final Rect headerTitleRect =
+          globalRectOf(tester, find.text('Stream Diagnostics'));
+
+      // Confirm this really is a tight viewport where the expanded card overflows.
+      expect(expandedCardRect.height, greaterThan(viewportRect.height));
+      // Header should be anchored inside the top of the viewport, not scrolled off.
+      expect(headerTitleRect.top, greaterThanOrEqualTo(viewportRect.top - 0.5));
+      expect(
+        headerTitleRect.bottom,
+        lessThanOrEqualTo(viewportRect.bottom + 0.5),
+      );
+
+      // DPAD_DOWN scrolls down inside the expanded card until Next Track is visible.
+      for (int i = 0; i < 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+      }
+      final Rect lastRowRect = globalRectOf(tester, find.text('Next Track'));
+      expect(lastRowRect.bottom, lessThanOrEqualTo(viewportRect.bottom + 0.5));
+      expect(diagnosticsFocusNode.hasPrimaryFocus, isTrue);
+
+      // DPAD_UP scrolls back to reveal the header before leaving Stream Diagnostics.
+      for (int i = 0; i < 8; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+        if (!diagnosticsFocusNode.hasPrimaryFocus) break;
+      }
+      expect(diagnosticsFocusNode.hasPrimaryFocus, isFalse);
+
+      final Rect restoredHeaderRect =
+          globalRectOf(tester, find.text('Stream Diagnostics'));
+      expect(
+        restoredHeaderRect.top,
+        greaterThanOrEqualTo(viewportRect.top - 0.5),
+      );
+
+      final FocusNode? primary = FocusManager.instance.primaryFocus;
+      expect(primary, isNotNull);
+      final TvFocusButton? focusedButton =
+          primary?.context?.findAncestorWidgetOfExactType<TvFocusButton>();
+      expect(focusedButton?.label, 'Set 4-Digit PIN & Lock');
 
       await tester.pump(const Duration(seconds: 6));
     });
@@ -3435,6 +4069,23 @@ class _SubtitledFakeExtractor extends _WidgetFakeExtractor {
       ],
     );
   }
+}
+
+class _NoopLocalRemoteServer extends LocalRemoteServer {
+  _NoopLocalRemoteServer({
+    required super.extractor,
+    required super.stageController,
+    required super.readStageState,
+  });
+
+  @override
+  Future<void> start({int? port}) async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> refreshLanIp() async {}
 }
 
 class _FixedWordSyncedLyricsRepository implements LyricsRepository {

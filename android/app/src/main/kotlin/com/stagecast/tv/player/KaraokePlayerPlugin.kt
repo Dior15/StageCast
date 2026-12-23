@@ -3,6 +3,7 @@ package com.stagecast.tv.player
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -13,7 +14,10 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSource
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -54,6 +58,11 @@ class KaraokePlayerPlugin private constructor(
         const val SURFACE_VIEW_TYPE = "com.stagecast.tv/karaoke_surface"
 
         private const val TARGET_BUFFER_BYTES = 32 * 1024 * 1024 // 32 MB cap for 2 GB dongles
+        private const val MIN_BUFFER_MS = 15_000
+        private const val MAX_BUFFER_MS = 30_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 1_000
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
+        private const val BACK_BUFFER_DURATION_MS = 10_000
         private const val POSITION_TICK_MS = 200L
         private const val LYRICS_POSITION_TICK_MS = 100L
         private const val MIN_SEMITONES = -6
@@ -102,16 +111,26 @@ class KaraokePlayerPlugin private constructor(
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var hasRenderedFirstFrame: Boolean = false
+    private var loadStartedElapsedMs: Long = 0L
+    private var loggedReadyForCurrentLoad: Boolean = false
+    private var loggedFirstFrameForCurrentLoad: Boolean = false
     private var lastErrorMessage: String? = null
     private var lastErrorCode: Int? = null
     private var lastErrorRecoverable: Boolean = false
     private var isTicking: Boolean = false
 
-    private val dataSourceFactory: DefaultHttpDataSource.Factory by lazy {
-        DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+    private val playbackHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val dataSourceFactory: DataSource.Factory by lazy {
+        YouTubeChunkedDataSource.Factory(playbackHttpClient)
     }
 
     private val progressiveFactory: ProgressiveMediaSource.Factory by lazy {
@@ -226,6 +245,13 @@ class KaraokePlayerPlugin private constructor(
         }
 
         val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .setBackBuffer(BACK_BUFFER_DURATION_MS, /* retainBackBufferFromKeyframe = */ false)
             .setTargetBufferBytes(TARGET_BUFFER_BYTES)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -406,6 +432,19 @@ class KaraokePlayerPlugin private constructor(
                     result.success(null)
                 }
 
+                "setVocalBandGamma" -> {
+                    val gamma = (
+                        call.argument<Number>("gamma")?.toFloat()
+                            ?: VocalRemoverAudioProcessor.DEFAULT_VOCAL_BAND_GAMMA
+                        ).coerceIn(
+                        VocalRemoverAudioProcessor.MIN_VOCAL_BAND_GAMMA,
+                        VocalRemoverAudioProcessor.MAX_VOCAL_BAND_GAMMA,
+                    )
+                    vocalRemoverProcessor.vocalBandGamma = gamma
+                    emitState()
+                    result.success(null)
+                }
+
                 "setLyricsActive" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     lyricsActive = enabled
@@ -466,6 +505,9 @@ class KaraokePlayerPlugin private constructor(
         videoWidth = 0
         videoHeight = 0
         hasRenderedFirstFrame = false
+        loadStartedElapsedMs = SystemClock.elapsedRealtime()
+        loggedReadyForCurrentLoad = false
+        loggedFirstFrameForCurrentLoad = false
         activeSurfaceView?.showShutter()
         silenceMonitorProcessor.monitoringEnabled = false
         silenceMonitorProcessor.resetWindow()
@@ -474,7 +516,12 @@ class KaraokePlayerPlugin private constructor(
         val mediaSource = if (!audioUrl.isNullOrBlank()) {
             val audioSource = progressiveFactory.createMediaSource(MediaItem.fromUri(audioUrl))
             isMergedStream = true
-            MergingMediaSource(true, videoSource, audioSource)
+            MergingMediaSource(
+                /* adjustPeriodTimeOffsets = */ true,
+                /* clipDurations = */ true,
+                videoSource,
+                audioSource,
+            )
         } else {
             isMergedStream = false
             videoSource
@@ -519,6 +566,9 @@ class KaraokePlayerPlugin private constructor(
         videoWidth = 0
         videoHeight = 0
         hasRenderedFirstFrame = false
+        loadStartedElapsedMs = 0L
+        loggedReadyForCurrentLoad = false
+        loggedFirstFrameForCurrentLoad = false
         activeSurfaceView?.showShutter()
         player?.let {
             it.stop()
@@ -534,6 +584,14 @@ class KaraokePlayerPlugin private constructor(
             lastErrorCode = null
             lastErrorRecoverable = false
         }
+        if (playbackState == Player.STATE_READY &&
+            !loggedReadyForCurrentLoad &&
+            loadStartedElapsedMs > 0L
+        ) {
+            loggedReadyForCurrentLoad = true
+            val elapsedMs = SystemClock.elapsedRealtime() - loadStartedElapsedMs
+            Log.i(TAG, "Playback READY in ${elapsedMs}ms (merged=$isMergedStream)")
+        }
         updateSilenceMonitoringState()
         emitState()
         updateTickerState()
@@ -547,6 +605,11 @@ class KaraokePlayerPlugin private constructor(
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
+        if (!loggedFirstFrameForCurrentLoad && loadStartedElapsedMs > 0L) {
+            loggedFirstFrameForCurrentLoad = true
+            val elapsedMs = SystemClock.elapsedRealtime() - loadStartedElapsedMs
+            Log.i(TAG, "First frame rendered in ${elapsedMs}ms (merged=$isMergedStream)")
+        }
         activeSurfaceView?.hideShutter()
     }
 
@@ -700,6 +763,7 @@ class KaraokePlayerPlugin private constructor(
             "isMergedStream" to isMergedStream,
             "vocalCut" to vocalRemoverProcessor.vocalCutEnabled,
             "vocalVolume" to vocalRemoverProcessor.vocalVolume.toDouble(),
+            "vocalBandGamma" to vocalRemoverProcessor.vocalBandGamma.toDouble(),
             "lyricsActive" to lyricsActive,
             "avSyncOffsetMs" to currentAvSyncOffsetMs,
             "errorMessage" to lastErrorMessage,

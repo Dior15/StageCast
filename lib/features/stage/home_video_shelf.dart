@@ -51,6 +51,10 @@ class HomeVideoShelf extends StatefulWidget {
     this.errorMessage,
     this.emptyMessage,
     this.onRetry,
+    this.canLoadMore = false,
+    this.isLoadingMore = false,
+    this.loadMoreError,
+    this.onLoadMore,
   });
 
   final String title;
@@ -60,11 +64,15 @@ class HomeVideoShelf extends StatefulWidget {
   final bool isLoading;
   final String? errorMessage;
   final String? emptyMessage;
+  final bool canLoadMore;
+  final bool isLoadingMore;
+  final String? loadMoreError;
   final FocusNode rowFocusNode;
   final FocusNode firstItemFocusNode;
   final Set<String> queuedVideoIds;
   final ValueChanged<HomeShelfCardData> onItemPressed;
   final VoidCallback? onRetry;
+  final VoidCallback? onLoadMore;
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
 
@@ -75,16 +83,26 @@ class HomeVideoShelf extends StatefulWidget {
 class HomeVideoShelfState extends State<HomeVideoShelf> {
   static const double _kRailHeight = 206.0;
   static const double _kCardWidth = 232.0;
+  static const double _kLoadMoreCardWidth = 168.0;
   static const double _kThumbHeight = 114.0;
   static const double _kHorizontalPadding = 8.0;
   static const double _kItemGap = 12.0;
 
   final ScrollController _scrollController = ScrollController();
   final List<FocusNode> _extraFocusNodes = <FocusNode>[];
+  late final FocusNode _loadMoreFocusNode;
+  int? _pendingFocusIndexAfterLoadMore;
+
+  bool get _showLoadMoreTile =>
+      widget.onLoadMore != null &&
+      (widget.canLoadMore ||
+          widget.isLoadingMore ||
+          widget.loadMoreError != null);
 
   @override
   void initState() {
     super.initState();
+    _loadMoreFocusNode = FocusNode(debugLabel: '${widget.title}:LoadMore');
     _syncExtraFocusNodes();
   }
 
@@ -92,16 +110,48 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
   void didUpdateWidget(covariant HomeVideoShelf oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncExtraFocusNodes();
+    if (_pendingFocusIndexAfterLoadMore != null &&
+        widget.items.length > _pendingFocusIndexAfterLoadMore!) {
+      final int targetIndex = _pendingFocusIndexAfterLoadMore!;
+      _pendingFocusIndexAfterLoadMore = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || targetIndex >= widget.items.length) return;
+        final FocusNode target = _focusNodeForIndex(targetIndex);
+        if (target.canRequestFocus && target.context != null) {
+          target.requestFocus();
+        }
+      });
+    } else if (oldWidget.isLoadingMore && !widget.isLoadingMore) {
+      _pendingFocusIndexAfterLoadMore = null;
+      if (!_showLoadMoreTile &&
+          _loadMoreFocusNode.hasFocus &&
+          widget.items.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || widget.items.isEmpty) return;
+          final FocusNode last = _focusNodeForIndex(widget.items.length - 1);
+          if (last.canRequestFocus && last.context != null) {
+            last.requestFocus();
+          }
+        });
+      }
+    }
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _loadMoreFocusNode.dispose();
     for (final FocusNode node in _extraFocusNodes) {
       node.dispose();
     }
     _extraFocusNodes.clear();
     super.dispose();
+  }
+
+  void _handleLoadMorePressed() {
+    if (widget.isLoadingMore || widget.onLoadMore == null) return;
+    _pendingFocusIndexAfterLoadMore = widget.items.length;
+    widget.onLoadMore!.call();
   }
 
   void _syncExtraFocusNodes() {
@@ -342,7 +392,7 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
       );
     }
 
-    if (widget.items.isEmpty) {
+    if (widget.items.isEmpty && !_showLoadMoreTile) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Container(
@@ -380,6 +430,7 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
     }
 
     _syncExtraFocusNodes();
+    final bool showLoadMore = _showLoadMoreTile;
 
     return Focus(
       focusNode: widget.rowFocusNode,
@@ -396,9 +447,12 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
             vertical: 8,
             horizontal: _kHorizontalPadding,
           ),
-          itemCount: widget.items.length,
+          itemCount: widget.items.length + (showLoadMore ? 1 : 0),
           separatorBuilder: (_, _) => const SizedBox(width: _kItemGap),
           itemBuilder: (BuildContext context, int index) {
+            if (index == widget.items.length) {
+              return _buildLoadMoreCard(theme);
+            }
             final HomeShelfCardData item = widget.items[index];
             final bool isInQueue =
                 widget.queuedVideoIds.contains(item.track.videoId);
@@ -573,6 +627,128 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadMoreCard(StageTheme theme) {
+    final FocusNode focusNode =
+        widget.items.isEmpty ? widget.firstItemFocusNode : _loadMoreFocusNode;
+    final bool hasError =
+        !widget.isLoadingMore && widget.loadMoreError != null;
+
+    return SizedBox(
+      width: _kLoadMoreCardWidth,
+      child: TvFocusCard(
+        focusNode: focusNode,
+        onPressed: widget.isLoadingMore ? null : _handleLoadMorePressed,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (widget.isLoadingMore) ...<Widget>[
+              SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(
+                  color: theme.focusAccent,
+                  strokeWidth: 2.8,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Loading...',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ] else if (hasError) ...<Widget>[
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: theme.stageSurface,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: theme.statusRed,
+                    width: 1.5,
+                  ),
+                ),
+                child: Icon(
+                  Icons.refresh_rounded,
+                  color: theme.statusRed,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Retry',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.loadMoreError!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: theme.textSecondary,
+                  fontSize: 11,
+                  height: 1.2,
+                ),
+              ),
+            ] else ...<Widget>[
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: theme.focusSurface,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: theme.selectedBorder,
+                    width: 1.5,
+                  ),
+                ),
+                child: Icon(
+                  Icons.add_rounded,
+                  color: theme.focusAccent,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Load More',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'More videos',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.textSecondary,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

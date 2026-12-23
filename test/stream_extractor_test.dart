@@ -542,6 +542,79 @@ void main() {
       expect(tracks.first.videoId, equals('fJ9rUzIMcZQ'));
     });
 
+    test('searchPage invokes native channel with optional pageToken and parses nextPageToken',
+        () async {
+      final List<MethodCall> capturedCalls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        capturedCalls.add(call);
+        final Map<Object?, Object?> args =
+            call.arguments as Map<Object?, Object?>;
+        if (args['pageToken'] == null) {
+          return <String, Object?>{
+            'items': <Map<String, Object?>>[
+              <String, Object?>{
+                'videoId': 'p1-1',
+                'title': 'Page 1 Song',
+                'channelName': 'Channel A',
+                'durationSec': 210,
+                'thumbnailUrl': 'https://i.ytimg.com/vi/p1-1/mqdefault.jpg',
+              },
+            ],
+            'nextPageToken': '{"url":"https://www.youtube.com/youtubei/v1/search"}',
+          };
+        }
+        return <String, Object?>{
+          'items': <Map<String, Object?>>[
+            <String, Object?>{
+              'videoId': 'p2-1',
+              'title': 'Page 2 Song',
+              'channelName': 'Channel B',
+              'durationSec': 195,
+              'thumbnailUrl': 'https://i.ytimg.com/vi/p2-1/mqdefault.jpg',
+            },
+          ],
+          'nextPageToken': '',
+        };
+      });
+
+      const NewPipeStreamExtractor extractor =
+          NewPipeStreamExtractor(methodChannel: channel);
+      final YoutubeSearchPage firstPage = await extractor.searchPage(
+        'popular karaoke',
+        karaokeOnly: true,
+        limit: 20,
+      );
+      expect(capturedCalls.single.method, equals('searchPage'));
+      expect(
+        capturedCalls.single.arguments,
+        equals(<String, Object?>{
+          'query': 'popular karaoke',
+          'limit': 20,
+        }),
+      );
+      expect(firstPage.tracks.map((YoutubeTrack t) => t.videoId), equals(<String>['p1-1']));
+      expect(firstPage.hasMore, isTrue);
+      expect(firstPage.nextPageToken, isNotNull);
+
+      final YoutubeSearchPage secondPage = await extractor.searchPage(
+        'popular karaoke',
+        karaokeOnly: true,
+        limit: 20,
+        pageToken: firstPage.nextPageToken,
+      );
+      expect(
+        capturedCalls.last.arguments,
+        equals(<String, Object?>{
+          'query': 'popular karaoke',
+          'limit': 20,
+          'pageToken': firstPage.nextPageToken,
+        }),
+      );
+      expect(secondPage.tracks.map((YoutubeTrack t) => t.videoId), equals(<String>['p2-1']));
+      expect(secondPage.hasMore, isFalse);
+      expect(secondPage.nextPageToken, isNull);
+    });
+
     test('resolveStreams parses candidates and applies dongle-safe selection',
         () async {
       messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -759,6 +832,60 @@ void main() {
       );
       expect(inner.searchCalls, equals(2));
     });
+
+    test('searchPage retries transient failures once and does not retry permanent errors',
+        () async {
+      final _ScriptedExtractor retryInner = _ScriptedExtractor(
+        const <Object>[],
+        searchPageOutcomes: <Object>[
+          const StreamExtractionException(
+            'Connection timed out. Please try again.',
+          ),
+          const YoutubeSearchPage(
+            tracks: <YoutubeTrack>[
+              YoutubeTrack(
+                videoId: 'pg-ok',
+                title: 'Next Page Hit',
+                channelName: 'Sing King',
+                durationSec: 215,
+                thumbnailUrl: 'https://i.ytimg.com/vi/pg-ok/mqdefault.jpg',
+              ),
+            ],
+            nextPageToken: 'tok-2',
+          ),
+        ],
+      );
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        retryInner,
+        retryDelay: Duration.zero,
+      );
+      final YoutubeSearchPage page = await retrying.searchPage(
+        'popular karaoke',
+        karaokeOnly: true,
+        pageToken: 'tok-1',
+      );
+      expect(retryInner.searchPageCalls, equals(2));
+      expect(page.tracks.single.videoId, equals('pg-ok'));
+      expect(page.nextPageToken, equals('tok-2'));
+
+      final _ScriptedExtractor permanentInner = _ScriptedExtractor(
+        const <Object>[],
+        searchPageOutcomes: const <Object>[
+          StreamExtractionException(
+            'Native NewPipeExtractor is only available on Android.',
+          ),
+        ],
+      );
+      final RetryingStreamExtractor permanentRetrying = RetryingStreamExtractor(
+        permanentInner,
+        retryDelay: Duration.zero,
+      );
+      await expectLater(
+        () => permanentRetrying.searchPage('popular karaoke', pageToken: 'tok-1'),
+        throwsA(isA<StreamExtractionException>()),
+      );
+      expect(permanentInner.searchPageCalls, equals(1));
+    });
   });
 }
 
@@ -780,12 +907,15 @@ class _ScriptedExtractor implements StreamExtractorRepository {
   _ScriptedExtractor(
     this.outcomes, {
     this.searchOutcomes = const <Object>[],
+    this.searchPageOutcomes = const <Object>[],
   });
 
   final List<Object> outcomes;
   final List<Object> searchOutcomes;
+  final List<Object> searchPageOutcomes;
   int resolveCalls = 0;
   int searchCalls = 0;
+  int searchPageCalls = 0;
 
   @override
   Future<List<YoutubeTrack>> search(
@@ -798,6 +928,23 @@ class _ScriptedExtractor implements StreamExtractorRepository {
     }
     final Object outcome = searchOutcomes[searchCalls++];
     if (outcome is List<YoutubeTrack>) return outcome;
+    throw outcome;
+  }
+
+  @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    if (searchPageOutcomes.isEmpty) {
+      return YoutubeSearchPage(
+        tracks: await search(query, karaokeOnly: karaokeOnly, limit: limit),
+      );
+    }
+    final Object outcome = searchPageOutcomes[searchPageCalls++];
+    if (outcome is YoutubeSearchPage) return outcome;
     throw outcome;
   }
 

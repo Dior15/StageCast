@@ -111,6 +111,15 @@ class StageController extends Notifier<StageState> {
         debugPrint('Failed to apply saved A/V sync offset: $e\n$st');
       }
     }
+    if ((settings.vocalBandGamma - kDefaultVocalBandGamma).abs() > 0.001) {
+      try {
+        await _player.setVocalBandGamma(settings.vocalBandGamma);
+      } on MissingPluginException {
+        // Ignored in headless test environments.
+      } catch (e, st) {
+        debugPrint('Failed to apply saved vocal band selectivity: $e\n$st');
+      }
+    }
   }
 
   void _onPlayerStateChanged() {
@@ -729,6 +738,25 @@ class StageController extends Notifier<StageState> {
 
   Future<void> stepAvSyncOffset(int deltaMs) {
     return setAvSyncOffset(state.playback.avSyncOffsetMs + deltaMs);
+  }
+
+  Future<void> setVocalBandGamma(
+    double gamma, {
+    bool persistSetting = true,
+  }) async {
+    final double clamped = clampAndRoundVocalBandGamma(gamma);
+    try {
+      await _player.setVocalBandGamma(clamped);
+    } on MissingPluginException {
+      // Ignored in headless test environments.
+    }
+    if (persistSetting) {
+      unawaited(
+        ref
+            .read(appSettingsProvider.notifier)
+            .setVocalBandGamma(clamped, syncPlayer: false),
+      );
+    }
   }
 
   /// Sets a 4-digit Host PIN and locks queue deletion & skip from phone remotes.

@@ -42,6 +42,10 @@ const double kMinVocalVolume = 0.0;
 const double kMaxVocalVolume = 1.0;
 const double kVocalVolumeStep = 0.10;
 const double kDefaultVocalCutVolume = 0.0;
+const double kMinVocalBandGamma = 1.0;
+const double kMaxVocalBandGamma = 1.8;
+const double kVocalBandGammaStep = 0.1;
+const double kDefaultVocalBandGamma = 1.4;
 const int kMinAvSyncOffsetMs = -250;
 const int kMaxAvSyncOffsetMs = 250;
 const int kAvSyncOffsetStepMs = 25;
@@ -103,6 +107,17 @@ String formatVocalVolume(double volume) {
   final int pct =
       (volume.clamp(kMinVocalVolume, kMaxVocalVolume) * 100).round();
   return '$pct%';
+}
+
+/// Formats STFT vocal-band selectivity gamma (`1.0`..`1.8`) for TV UI.
+String formatVocalBandGamma(double gamma) {
+  final double clamped =
+      gamma.clamp(kMinVocalBandGamma, kMaxVocalBandGamma);
+  final String numStr = clamped.toStringAsFixed(1);
+  if (clamped <= 1.15) return '$numStr Aggressive';
+  if (clamped <= 1.35) return '$numStr Tight';
+  if (clamped <= 1.55) return '$numStr Balanced';
+  return '$numStr Gentle';
 }
 
 /// Formats a manual A/V sync offset in milliseconds (e.g. `+50 ms`, `-25 ms`).

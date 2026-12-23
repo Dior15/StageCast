@@ -59,6 +59,16 @@ class _FakeStreamExtractor implements StreamExtractorRepository {
   }
 
   @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    return const YoutubeSearchPage(tracks: <YoutubeTrack>[]);
+  }
+
+  @override
   Future<ResolvedStream> resolveStreams(String videoId) {
     resolvedIds.add(videoId);
     final Completer<ResolvedStream>? completer = pending[videoId];

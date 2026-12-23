@@ -172,6 +172,27 @@ class SettingsController extends Notifier<AppSettings> {
     return setDefaultAvSyncOffsetMs(state.defaultAvSyncOffsetMs + deltaMs);
   }
 
+  Future<void> setVocalBandGamma(
+    double gamma, {
+    bool syncPlayer = true,
+  }) async {
+    final double clamped = clampAndRoundVocalBandGamma(gamma);
+    if ((state.vocalBandGamma - clamped).abs() > 0.001) {
+      await _persist(state.copyWith(vocalBandGamma: clamped));
+    }
+    if (syncPlayer) {
+      await ref
+          .read(stageControllerProvider.notifier)
+          .setVocalBandGamma(clamped, persistSetting: false);
+    }
+  }
+
+  Future<void> stepVocalBandGamma(int deltaSteps) {
+    return setVocalBandGamma(
+      state.vocalBandGamma + deltaSteps * kVocalBandGammaStep,
+    );
+  }
+
   Future<void> setKeepScreenAwake(bool enabled) async {
     await _persist(state.copyWith(keepScreenAwake: enabled));
     await applyWakelock(enabled);
@@ -202,6 +223,9 @@ class SettingsController extends Notifier<AppSettings> {
     await ref
         .read(stageControllerProvider.notifier)
         .setAvSyncOffset(defaults.defaultAvSyncOffsetMs, persistSetting: false);
+    await ref
+        .read(stageControllerProvider.notifier)
+        .setVocalBandGamma(defaults.vocalBandGamma, persistSetting: false);
     ref
         .read(searchControllerProvider.notifier)
         .setKaraokeOnly(defaults.defaultKaraokeSearch);

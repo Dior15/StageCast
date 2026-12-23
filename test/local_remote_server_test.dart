@@ -57,6 +57,21 @@ class _FakeServerExtractor implements StreamExtractorRepository {
   }
 
   @override
+  Future<YoutubeSearchPage> searchPage(
+    String query, {
+    bool karaokeOnly = true,
+    int limit = 20,
+    String? pageToken,
+  }) async {
+    final List<YoutubeTrack> tracks = await search(
+      query,
+      karaokeOnly: karaokeOnly,
+      limit: limit,
+    );
+    return YoutubeSearchPage(tracks: tracks);
+  }
+
+  @override
   Future<ResolvedStream> resolveStreams(String videoId) async {
     return ResolvedStream(
       videoId: videoId,

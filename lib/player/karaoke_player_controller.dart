@@ -73,6 +73,7 @@ class KaraokePlaybackState {
     this.isMergedStream = false,
     this.vocalCutEnabled = false,
     this.vocalVolume = kDefaultVocalCutVolume,
+    this.vocalBandGamma = kDefaultVocalBandGamma,
     this.lyricsActive = false,
     this.avSyncOffsetMs = 0,
     this.errorMessage,
@@ -92,6 +93,7 @@ class KaraokePlaybackState {
   final bool isMergedStream;
   final bool vocalCutEnabled;
   final double vocalVolume;
+  final double vocalBandGamma;
   final bool lyricsActive;
   final int avSyncOffsetMs;
   final String? errorMessage;
@@ -114,6 +116,7 @@ class KaraokePlaybackState {
         isMergedStream == other.isMergedStream &&
         vocalCutEnabled == other.vocalCutEnabled &&
         vocalVolume == other.vocalVolume &&
+        vocalBandGamma == other.vocalBandGamma &&
         lyricsActive == other.lyricsActive &&
         avSyncOffsetMs == other.avSyncOffsetMs &&
         errorMessage == other.errorMessage &&
@@ -145,6 +148,9 @@ class KaraokePlaybackState {
       vocalVolume: ((map['vocalVolume'] as num?)?.toDouble() ??
               kDefaultVocalCutVolume)
           .clamp(kMinVocalVolume, kMaxVocalVolume),
+      vocalBandGamma: ((map['vocalBandGamma'] as num?)?.toDouble() ??
+              kDefaultVocalBandGamma)
+          .clamp(kMinVocalBandGamma, kMaxVocalBandGamma),
       lyricsActive: map['lyricsActive'] as bool? ?? false,
       avSyncOffsetMs: ((map['avSyncOffsetMs'] as num?)?.toInt() ?? 0)
           .clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs),
@@ -167,6 +173,7 @@ class KaraokePlaybackState {
     bool? isMergedStream,
     bool? vocalCutEnabled,
     double? vocalVolume,
+    double? vocalBandGamma,
     bool? lyricsActive,
     int? avSyncOffsetMs,
     String? errorMessage,
@@ -187,6 +194,7 @@ class KaraokePlaybackState {
       isMergedStream: isMergedStream ?? this.isMergedStream,
       vocalCutEnabled: vocalCutEnabled ?? this.vocalCutEnabled,
       vocalVolume: vocalVolume ?? this.vocalVolume,
+      vocalBandGamma: vocalBandGamma ?? this.vocalBandGamma,
       lyricsActive: lyricsActive ?? this.lyricsActive,
       avSyncOffsetMs: avSyncOffsetMs ?? this.avSyncOffsetMs,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -382,6 +390,17 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     return setVocalVolume(value.vocalVolume + delta);
   }
 
+  Future<void> setVocalBandGamma(double gamma) async {
+    final double clamped = _clampAndRoundVocalBandGamma(gamma);
+    await _methodChannel.invokeMethod<void>(
+      'setVocalBandGamma',
+      <String, Object?>{'gamma': clamped},
+    );
+    if (!_disposed) {
+      value = value.copyWith(vocalBandGamma: clamped);
+    }
+  }
+
   Future<void> setLyricsActive(bool enabled) async {
     await _methodChannel.invokeMethod<void>(
       'setLyricsActive',
@@ -434,6 +453,14 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
   static double _clampAndRoundVocalVolume(double volume) {
     final double clamped = volume.clamp(kMinVocalVolume, kMaxVocalVolume);
     return (clamped * 100).round() / 100.0;
+  }
+
+  static double _clampAndRoundVocalBandGamma(double gamma) {
+    if (gamma.isNaN || gamma.isInfinite) return kDefaultVocalBandGamma;
+    final double clamped =
+        gamma.clamp(kMinVocalBandGamma, kMaxVocalBandGamma);
+    final double rounded = (clamped * 10).round() / 10.0;
+    return rounded.clamp(kMinVocalBandGamma, kMaxVocalBandGamma);
   }
 
   @override

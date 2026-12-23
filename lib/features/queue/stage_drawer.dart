@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,8 @@ import '../../core/tv_focus_card.dart';
 import '../../core/tv_motion.dart';
 import '../../core/tv_stepper_pill.dart';
 import '../../data/lyrics/lrclib_client.dart';
+import '../settings/app_settings.dart';
+import '../settings/settings_controller.dart';
 import 'queue_controller.dart';
 
 enum StageDrawerTab { queue, keyTempo, audio }
@@ -90,6 +93,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
   final FocusNode _queueTabFocusNode = FocusNode(debugLabel: 'DrawerTabQueue');
   final FocusNode _keyTabFocusNode = FocusNode(debugLabel: 'DrawerTabKey');
   final FocusNode _audioTabFocusNode = FocusNode(debugLabel: 'DrawerTabAudio');
+  final ScrollController _audioScrollController = ScrollController();
+  final FocusNode _diagnosticsFocusNode =
+      FocusNode(debugLabel: 'DrawerStreamDiagnostics');
+  final GlobalKey _diagnosticsCardKey = GlobalKey();
+  bool _revealExpandedDiagnostics = false;
+  bool _diagnosticsScrollScheduled = false;
+  bool _clearRevealAfterScroll = false;
 
   @override
   void initState() {
@@ -103,6 +113,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     _queueTabFocusNode.dispose();
     _keyTabFocusNode.dispose();
     _audioTabFocusNode.dispose();
+    _audioScrollController.dispose();
+    _diagnosticsFocusNode.dispose();
     super.dispose();
   }
 
@@ -121,11 +133,155 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
       setState(() {
         _tabSlideDirection = newIdx >= oldIdx ? 1 : -1;
         _activeTab = tab;
+        if (tab != StageDrawerTab.audio) {
+          _revealExpandedDiagnostics = false;
+          _clearRevealAfterScroll = false;
+        }
       });
     }
     if (requestFocus) {
       _tabFocusNode(tab).requestFocus();
     }
+  }
+
+  void _moveAudioScrollTo(double target, {required bool animate}) {
+    if (!_audioScrollController.hasClients) return;
+    final ScrollPosition position = _audioScrollController.position;
+    final double clamped =
+        target.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((position.pixels - clamped).abs() <= 0.5) return;
+    final Duration duration =
+        animate ? tvMotionDuration(context, kTvMotionFast) : Duration.zero;
+    if (duration == Duration.zero) {
+      _audioScrollController.jumpTo(clamped);
+    } else {
+      _audioScrollController.animateTo(
+        clamped,
+        duration: duration,
+        curve: kTvCurveEnter,
+      );
+    }
+  }
+
+  double? _diagnosticsCardTopTarget(ScrollPosition position) {
+    final RenderObject? renderObject =
+        _diagnosticsCardKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return null;
+    final RenderAbstractViewport? viewport =
+        RenderAbstractViewport.maybeOf(renderObject);
+    if (viewport == null) return null;
+    final double revealTop = viewport.getOffsetToReveal(renderObject, 0.0).offset;
+    return (revealTop - 8.0)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+  }
+
+  void _scrollDiagnosticsIntoView({required bool animate}) {
+    if (!_audioScrollController.hasClients) return;
+    final ScrollPosition position = _audioScrollController.position;
+    final RenderObject? renderObject =
+        _diagnosticsCardKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) {
+      _moveAudioScrollTo(position.maxScrollExtent, animate: animate);
+      return;
+    }
+    final RenderAbstractViewport? viewport =
+        RenderAbstractViewport.maybeOf(renderObject);
+    if (viewport == null) {
+      _moveAudioScrollTo(position.maxScrollExtent, animate: animate);
+      return;
+    }
+    const double scaleSafetyPadding = 8.0;
+    final double cardHeight = renderObject.size.height;
+    final double viewportHeight = position.viewportDimension;
+    final double target;
+    if (cardHeight + scaleSafetyPadding * 2 <= viewportHeight) {
+      target = position.maxScrollExtent;
+    } else {
+      final double revealTop =
+          viewport.getOffsetToReveal(renderObject, 0.0).offset;
+      target = (revealTop - scaleSafetyPadding)
+          .clamp(position.minScrollExtent, position.maxScrollExtent);
+    }
+    _moveAudioScrollTo(target, animate: animate);
+  }
+
+  void _scheduleDiagnosticsReveal({
+    bool animate = false,
+    bool clearAfter = false,
+  }) {
+    if (clearAfter) {
+      _clearRevealAfterScroll = true;
+    }
+    if (_diagnosticsScrollScheduled) return;
+    _diagnosticsScrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _diagnosticsScrollScheduled = false;
+      final bool shouldClear = _clearRevealAfterScroll;
+      _clearRevealAfterScroll = false;
+      if (!mounted || !_diagnosticsExpanded) {
+        _revealExpandedDiagnostics = false;
+        return;
+      }
+      _scrollDiagnosticsIntoView(animate: animate);
+      if (shouldClear) {
+        _revealExpandedDiagnostics = false;
+      }
+    });
+  }
+
+  void _toggleDiagnostics() {
+    final bool nextExpanded = !_diagnosticsExpanded;
+    setState(() {
+      _diagnosticsExpanded = nextExpanded;
+      _revealExpandedDiagnostics = nextExpanded;
+      if (!nextExpanded) {
+        _clearRevealAfterScroll = false;
+      }
+    });
+    if (nextExpanded) {
+      final Duration expandDuration = tvMotionDuration(
+        context,
+        const Duration(milliseconds: 160),
+      );
+      _scheduleDiagnosticsReveal(
+        animate: false,
+        clearAfter: expandDuration == Duration.zero,
+      );
+    }
+  }
+
+  KeyEventResult _handleDiagnosticsKeyEvent(FocusNode node, KeyEvent event) {
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        !_diagnosticsExpanded ||
+        !_audioScrollController.hasClients) {
+      return KeyEventResult.ignored;
+    }
+    final ScrollPosition position = _audioScrollController.position;
+    const double scrollStep = 64.0;
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+      if (position.pixels < position.maxScrollExtent - 1.0) {
+        _revealExpandedDiagnostics = false;
+        _clearRevealAfterScroll = false;
+        _moveAudioScrollTo(position.pixels + scrollStep, animate: true);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      final double? cardTopTarget = _diagnosticsCardTopTarget(position);
+      if (cardTopTarget != null && position.pixels > cardTopTarget + 1.0) {
+        _revealExpandedDiagnostics = false;
+        _clearRevealAfterScroll = false;
+        _moveAudioScrollTo(
+          (position.pixels - scrollStep)
+              .clamp(cardTopTarget, position.maxScrollExtent),
+          animate: true,
+        );
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
   }
 
   Future<void> _stepAvSync(int deltaMs) async {
@@ -884,12 +1040,24 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
         track?.effectiveVocalVolume ?? kMaxVocalVolume;
     final bool lyricsOn =
         widget.isMinimized || (track?.lyricsEnabled ?? false);
+    final bool remoteServerEnabled = ref.watch(
+      appSettingsProvider.select((AppSettings s) => s.remoteServerEnabled),
+    );
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      child: Column(
+    return NotificationListener<ScrollMetricsNotification>(
+      key: const ValueKey<StageDrawerTab>(StageDrawerTab.audio),
+      onNotification: (ScrollMetricsNotification notification) {
+        if (_revealExpandedDiagnostics && _diagnosticsExpanded) {
+          _scheduleDiagnosticsReveal(animate: false);
+        }
+        return false;
+      },
+      child: SingleChildScrollView(
+        controller: _audioScrollController,
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           // 1. Vocal Cut & Lead Vocal Volume card — top priority
@@ -1092,145 +1260,189 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
           const SizedBox(height: 12),
 
           // 4. Corner QR Badge toggle
-          TvFocusCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            backgroundColor: theme.stageBackground,
-            selected: state.showQrBadge,
-            onPressed: () {
-              ref.read(stageControllerProvider.notifier).toggleQrBadge();
-            },
-            child: Row(
-              children: <Widget>[
-                Icon(
-                  Icons.qr_code_2_rounded,
-                  color: state.showQrBadge ? theme.focusAccent : theme.textMuted,
-                  size: 22,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Corner QR Badge: ${state.showQrBadge ? 'ON' : 'OFF'}',
-                    style: TextStyle(
-                      color: theme.textPrimary,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
+          if (remoteServerEnabled) ...<Widget>[
+            TvFocusCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              backgroundColor: theme.stageBackground,
+              selected: state.showQrBadge,
+              onPressed: () {
+                ref.read(stageControllerProvider.notifier).toggleQrBadge();
+              },
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.qr_code_2_rounded,
+                    color: state.showQrBadge
+                        ? theme.focusAccent
+                        : theme.textMuted,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Corner QR Badge: ${state.showQrBadge ? 'ON' : 'OFF'}',
+                      style: TextStyle(
+                        color: theme.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 12),
+          ],
 
           // 5. Host PIN Lock
           _buildHostPinCard(theme, state),
           const SizedBox(height: 12),
 
           // 6. Collapsible Stream Diagnostics (moved to bottom)
-          TvFocusCard(
-            padding: const EdgeInsets.all(14),
-            backgroundColor: theme.stageBackground,
-            onPressed: () =>
-                setState(() => _diagnosticsExpanded = !_diagnosticsExpanded),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.monitor_heart_outlined,
-                      color: theme.textMuted,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Stream Diagnostics',
+          Focus(
+            skipTraversal: true,
+            canRequestFocus: false,
+            onKeyEvent: _handleDiagnosticsKeyEvent,
+            child: TvFocusCard(
+              key: _diagnosticsCardKey,
+              focusNode: _diagnosticsFocusNode,
+              padding: EdgeInsets.all(widget.isMinimized ? 11 : 14),
+              backgroundColor: theme.stageBackground,
+              onFocusChange: (bool focused) {
+                if (focused && _diagnosticsExpanded) {
+                  _scrollDiagnosticsIntoView(animate: true);
+                } else if (!focused) {
+                  _revealExpandedDiagnostics = false;
+                  _clearRevealAfterScroll = false;
+                }
+              },
+              onPressed: _toggleDiagnostics,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.monitor_heart_outlined,
+                        color: theme.textMuted,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Stream Diagnostics',
+                          style: TextStyle(
+                            color: theme.textSecondary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        mode,
                         style: TextStyle(
-                          color: theme.textSecondary,
-                          fontSize: 13,
+                          color: theme.textMuted,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ),
-                    Text(
-                      mode,
-                      style: TextStyle(
+                      const SizedBox(width: 4),
+                      Icon(
+                        _diagnosticsExpanded
+                            ? Icons.expand_less_rounded
+                            : Icons.chevron_right_rounded,
                         color: theme.textMuted,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
+                        size: 20,
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      _diagnosticsExpanded
-                          ? Icons.expand_less_rounded
-                          : Icons.chevron_right_rounded,
-                      color: theme.textMuted,
-                      size: 20,
-                    ),
-                  ],
-                ),
-                AnimatedSize(
-                  duration: tvMotionDuration(
-                    context,
-                    const Duration(milliseconds: 160),
+                    ],
                   ),
-                  curve: kTvCurveEnter,
-                  alignment: Alignment.topCenter,
-                  child: _diagnosticsExpanded
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const SizedBox(height: 10),
-                            Divider(color: theme.hudBorder, height: 1),
-                            const SizedBox(height: 10),
-                            Text(
-                              'STREAM TELEMETRY',
-                              style: TextStyle(
-                                color: theme.focusAccent,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.8,
+                  AnimatedSize(
+                    duration: tvMotionDuration(
+                      context,
+                      const Duration(milliseconds: 160),
+                    ),
+                    curve: kTvCurveEnter,
+                    alignment: Alignment.topCenter,
+                    onEnd: () {
+                      if (_diagnosticsExpanded) {
+                        _scheduleDiagnosticsReveal(
+                          animate: false,
+                          clearAfter: true,
+                        );
+                      }
+                    },
+                    child: _diagnosticsExpanded
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              SizedBox(height: widget.isMinimized ? 7 : 10),
+                              Divider(color: theme.hudBorder, height: 1),
+                              SizedBox(height: widget.isMinimized ? 7 : 10),
+                              Text(
+                                'STREAM TELEMETRY',
+                                style: TextStyle(
+                                  color: theme.focusAccent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.8,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            _TelemetryRow(label: 'Source Mode', value: mode),
-                            const _TelemetryRow(
-                              label: 'Video Cap',
-                              value: '<= 1080p30',
-                            ),
-                            _TelemetryRow(
-                              label: 'Active Video',
-                              value: resolution,
-                            ),
-                            _TelemetryRow(
-                              label: 'Video Codec',
-                              value: resolved?.videoCodec ?? '--',
-                            ),
-                            _TelemetryRow(
-                              label: 'Audio Codec',
-                              value: resolved?.audioCodec ?? '--',
-                            ),
-                            _TelemetryRow(
-                              label: 'Audio Bitrate',
-                              value: audioBitrate,
-                            ),
-                            _TelemetryRow(
-                              label: 'Next Track',
-                              value: state.isNextTrackPreloaded
-                                  ? 'PRELOADED'
-                                  : (state.hasNext ? 'QUEUED' : '--'),
-                            ),
-                          ],
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
+                              SizedBox(height: widget.isMinimized ? 5 : 8),
+                              _TelemetryRow(
+                                label: 'Source Mode',
+                                value: mode,
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Video Cap',
+                                value: '<= 1080p30',
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Active Video',
+                                value: resolution,
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Video Codec',
+                                value: resolved?.videoCodec ?? '--',
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Audio Codec',
+                                value: resolved?.audioCodec ?? '--',
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Audio Bitrate',
+                                value: audioBitrate,
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                              _TelemetryRow(
+                                label: 'Next Track',
+                                value: state.isNextTrackPreloaded
+                                    ? 'PRELOADED'
+                                    : (state.hasNext ? 'QUEUED' : '--'),
+                                verticalPadding:
+                                    widget.isMinimized ? 2.0 : 3.0,
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1875,16 +2087,18 @@ class _TelemetryRow extends StatelessWidget {
   const _TelemetryRow({
     required this.label,
     required this.value,
+    this.verticalPadding = 3.0,
   });
 
   final String label;
   final String value;
+  final double verticalPadding;
 
   @override
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: EdgeInsets.symmetric(vertical: verticalPadding),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[

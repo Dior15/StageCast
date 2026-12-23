@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
 import '../../core/stage_theme.dart';
+import '../../core/tv_motion.dart';
+import '../../core/tv_ui_scale_box.dart';
 import '../../data/lyrics/lrclib_client.dart';
 import '../settings/app_settings.dart';
 
@@ -25,6 +27,8 @@ class LyricsOverlay extends StatefulWidget {
     this.avSyncOffsetMs = 0,
     this.textScale = 1.0,
     this.highlightMode = LyricsHighlightMode.sweep,
+    this.docked = false,
+    this.uiScale = 1.0,
   });
 
   final SyncedLyrics? lyrics;
@@ -36,6 +40,8 @@ class LyricsOverlay extends StatefulWidget {
   final int avSyncOffsetMs;
   final double textScale;
   final LyricsHighlightMode highlightMode;
+  final bool docked;
+  final double uiScale;
 
   @override
   State<LyricsOverlay> createState() => _LyricsOverlayState();
@@ -232,12 +238,12 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     required int activeIndex,
     required LyricLine activeLine,
     required int effectiveMs,
-    required double scale,
+    required double fontSize,
   }) {
     final TextStyle activeStyle = DefaultTextStyle.of(context).style.merge(
           TextStyle(
             color: theme.lyricsActiveColor,
-            fontSize: 36 * scale,
+            fontSize: fontSize,
             fontWeight: FontWeight.w800,
             height: 1.15,
             letterSpacing: 0.2,
@@ -319,7 +325,11 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     );
   }
 
-  Widget _buildCountdownDots(StageTheme theme, int litDots, double scale) {
+  Widget _buildCountdownDots(
+    StageTheme theme,
+    int litDots,
+    double scale,
+  ) {
     final double dotSize = 14 * scale;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: 12 * scale),
@@ -348,7 +358,13 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
     final SyncedLyrics? lyrics = widget.lyrics;
+    final bool docked = widget.docked;
     final double scale = widget.textScale.clamp(0.75, 1.5);
+    final double activeFontSize = 36 * scale;
+    final double nextFontSize = 24 * scale;
+    final double statusFontSize = 22 * scale;
+    final double unavailableFontSize = 21 * scale;
+    const double lineGap = 8.0;
     final double bottomOffset =
         widget.hudVisible ? 210.0 : kOverscanVertical;
 
@@ -372,7 +388,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: theme.lyricsNextColor,
-                fontSize: 22 * scale,
+                fontSize: statusFontSize,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -384,7 +400,11 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.subtitles_off_rounded, color: theme.focusAccent, size: 22),
+          Icon(
+            Icons.subtitles_off_rounded,
+            color: theme.focusAccent,
+            size: 22,
+          ),
           const SizedBox(width: 10),
           Flexible(
             child: Text(
@@ -394,7 +414,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: theme.lyricsNextColor,
-                fontSize: 21 * scale,
+                fontSize: unavailableFontSize,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -422,10 +442,14 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           activeIndex: activeIdx,
           activeLine: activeLine,
           effectiveMs: effectivePositionMs,
-          scale: scale,
+          fontSize: activeFontSize,
         );
       } else if (countdownDots > 0) {
-        primaryWidget = _buildCountdownDots(theme, countdownDots, scale);
+        primaryWidget = _buildCountdownDots(
+          theme,
+          countdownDots,
+          scale,
+        );
       } else {
         primaryWidget = Text(
           '♪  ♪  ♪',
@@ -433,7 +457,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           maxLines: 1,
           style: TextStyle(
             color: theme.lyricsActiveColor,
-            fontSize: 36 * scale,
+            fontSize: activeFontSize,
             fontWeight: FontWeight.w800,
             height: 1.15,
             letterSpacing: 0.2,
@@ -447,7 +471,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         children: <Widget>[
           primaryWidget,
           if (nextLine != null && nextLine.text.trim().isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
+            const SizedBox(height: lineGap),
             Text(
               nextLine.text.trim(),
               textAlign: TextAlign.center,
@@ -455,7 +479,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: theme.lyricsNextColor,
-                fontSize: 24 * scale,
+                fontSize: nextFontSize,
                 fontWeight: FontWeight.w600,
                 height: 1.2,
               ),
@@ -465,7 +489,46 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
       );
     }
 
-    return Positioned(
+    if (docked) {
+      final EdgeInsets overscan = tvOverscanPadding(widget.uiScale);
+      final double dockedMinHeight = (110.0 * scale).clamp(84.0, 150.0);
+      return IgnorePointer(
+        child: ExcludeFocus(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: theme.stageBackground,
+              border: Border(
+                top: BorderSide(color: theme.hudBorderStrong, width: 1.2),
+              ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                overscan.left,
+                8,
+                overscan.right,
+                overscan.bottom,
+              ),
+              child: Container(
+                constraints: BoxConstraints(minHeight: dockedMinHeight),
+                alignment: Alignment.center,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+                decoration: BoxDecoration(
+                  color: theme.lyricsOverlayBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: theme.hudBorder, width: 1.2),
+                ),
+                child: content,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AnimatedPositioned(
+      duration: tvMotionDuration(context, kTvMotionStandard),
+      curve: kTvCurveEnter,
       left: kOverscanHorizontal,
       right: kOverscanHorizontal,
       bottom: bottomOffset,

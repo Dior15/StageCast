@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'stage_theme.dart';
+import 'tv_motion.dart';
 
 /// Generic 10-foot D-pad focusable card with a 3dp `#00E5FF` focus ring,
 /// 1.04x focus scale transform, and border-width padding compensation so inner
@@ -124,9 +125,17 @@ class _TvFocusCardState extends State<TvFocusCard> {
         onTap: enabled ? _trigger : null,
         child: AnimatedScale(
           scale: _isFocused ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 110),
+          duration: tvMotionDuration(
+            context,
+            const Duration(milliseconds: 110),
+          ),
           curve: Curves.easeOut,
-          child: Container(
+          child: AnimatedContainer(
+            duration: tvMotionDuration(
+              context,
+              const Duration(milliseconds: 110),
+            ),
+            curve: Curves.easeOut,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(widget.borderRadius),

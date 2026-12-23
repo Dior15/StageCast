@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'stage_theme.dart';
+import 'tv_motion.dart';
 
 /// Compact 10-foot TV stepper control that minimizes D-pad focus stops.
 ///
@@ -312,9 +313,17 @@ class _TvStepperPillState extends State<TvStepperPill> {
             : _isFocused
                 ? 1.04
                 : 1.0,
-        duration: const Duration(milliseconds: 110),
+        duration: tvMotionDuration(
+          context,
+          const Duration(milliseconds: 110),
+        ),
         curve: Curves.easeOut,
-        child: Container(
+        child: AnimatedContainer(
+          duration: tvMotionDuration(
+            context,
+            const Duration(milliseconds: 110),
+          ),
+          curve: Curves.easeOut,
           padding: EdgeInsets.fromLTRB(
             6 + extra,
             7 + extra,

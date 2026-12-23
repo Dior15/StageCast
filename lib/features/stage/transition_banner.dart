@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
 import '../../core/stage_theme.dart';
+import '../../core/tv_motion.dart';
 import '../queue/queue_models.dart';
 
 /// Full-width smart outro countdown banner rendered inside 48x27dp overscan
@@ -23,7 +24,9 @@ class TransitionBanner extends StatelessWidget {
     final String bannerText =
         'UP NEXT: ${next.singerName} — ${next.title} | Key: ${formatKeyShort(next.semitoneOffset)}';
 
-    return Positioned(
+    return AnimatedPositioned(
+      duration: tvMotionDuration(context, kTvMotionStandard),
+      curve: kTvCurveEnter,
       top: hudVisible ? 96.0 : kOverscanVertical,
       left: kOverscanHorizontal,
       right: kOverscanHorizontal,

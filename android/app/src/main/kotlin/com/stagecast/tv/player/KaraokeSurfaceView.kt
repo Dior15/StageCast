@@ -59,13 +59,32 @@ class KaraokeSurfaceView(
         )
     }
 
+    private val shutterView: View = View(context).apply {
+        setBackgroundColor(Color.BLACK)
+        isFocusable = false
+        isFocusableInTouchMode = false
+        layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+    }
+
     init {
         aspectRatioLayout.addView(surfaceView)
         rootContainer.addView(aspectRatioLayout)
+        rootContainer.addView(shutterView)
         plugin.attachSurfaceView(this)
     }
 
     override fun getView(): View = rootContainer
+
+    fun showShutter() {
+        shutterView.visibility = View.VISIBLE
+    }
+
+    fun hideShutter() {
+        shutterView.visibility = View.INVISIBLE
+    }
 
     fun attachPlayer(player: ExoPlayer) {
         player.setVideoSurfaceView(surfaceView)

@@ -101,6 +101,7 @@ class KaraokePlayerPlugin private constructor(
     private var isMergedStream: Boolean = false
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
+    private var hasRenderedFirstFrame: Boolean = false
     private var lastErrorMessage: String? = null
     private var lastErrorCode: Int? = null
     private var lastErrorRecoverable: Boolean = false
@@ -249,6 +250,11 @@ class KaraokePlayerPlugin private constructor(
 
     fun attachSurfaceView(view: KaraokeSurfaceView) {
         activeSurfaceView = view
+        if (hasRenderedFirstFrame) {
+            view.hideShutter()
+        } else {
+            view.showShutter()
+        }
         player?.let { view.attachPlayer(it) }
     }
 
@@ -272,6 +278,7 @@ class KaraokePlayerPlugin private constructor(
             player?.let { view.detachPlayer(it) }
         }
         activeSurfaceView = null
+        hasRenderedFirstFrame = false
 
         player?.let {
             it.removeListener(this)
@@ -458,6 +465,8 @@ class KaraokePlayerPlugin private constructor(
         lastErrorRecoverable = false
         videoWidth = 0
         videoHeight = 0
+        hasRenderedFirstFrame = false
+        activeSurfaceView?.showShutter()
         silenceMonitorProcessor.monitoringEnabled = false
         silenceMonitorProcessor.resetWindow()
 
@@ -509,6 +518,8 @@ class KaraokePlayerPlugin private constructor(
         isMergedStream = false
         videoWidth = 0
         videoHeight = 0
+        hasRenderedFirstFrame = false
+        activeSurfaceView?.showShutter()
         player?.let {
             it.stop()
             it.clearMediaItems()
@@ -532,6 +543,11 @@ class KaraokePlayerPlugin private constructor(
         updateSilenceMonitoringState()
         emitState()
         updateTickerState()
+    }
+
+    override fun onRenderedFirstFrame() {
+        hasRenderedFirstFrame = true
+        activeSurfaceView?.hideShutter()
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {

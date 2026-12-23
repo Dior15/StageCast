@@ -7,6 +7,7 @@ import '../../core/stage_theme.dart';
 import '../../core/tv_dialog.dart';
 import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
+import '../../core/tv_motion.dart';
 import '../../core/tv_stepper_pill.dart';
 import '../../data/lyrics/lrclib_client.dart';
 import 'queue_controller.dart';
@@ -62,12 +63,18 @@ class StageDrawer extends ConsumerStatefulWidget {
     required this.onClose,
     required this.onOpenSearch,
     this.onOpenSettings,
+    this.onSfxTriggered,
+    this.onPlayNowFromQueue,
+    this.isMinimized = false,
     this.initialTab = StageDrawerTab.queue,
   });
 
   final VoidCallback onClose;
   final VoidCallback onOpenSearch;
   final VoidCallback? onOpenSettings;
+  final ValueChanged<String>? onSfxTriggered;
+  final VoidCallback? onPlayNowFromQueue;
+  final bool isMinimized;
   final StageDrawerTab initialTab;
 
   @override
@@ -76,6 +83,7 @@ class StageDrawer extends ConsumerStatefulWidget {
 
 class _StageDrawerState extends ConsumerState<StageDrawer> {
   late StageDrawerTab _activeTab;
+  int _tabSlideDirection = 1;
   bool _diagnosticsExpanded = false;
 
   final FocusNode _closeFocusNode = FocusNode(debugLabel: 'DrawerClose');
@@ -108,7 +116,12 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
 
   void _selectTab(StageDrawerTab tab, {bool requestFocus = false}) {
     if (_activeTab != tab) {
-      setState(() => _activeTab = tab);
+      final int oldIdx = StageDrawerTab.values.indexOf(_activeTab);
+      final int newIdx = StageDrawerTab.values.indexOf(tab);
+      setState(() {
+        _tabSlideDirection = newIdx >= oldIdx ? 1 : -1;
+        _activeTab = tab;
+      });
     }
     if (requestFocus) {
       _tabFocusNode(tab).requestFocus();
@@ -157,82 +170,93 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     int totalCount,
   ) async {
     final StageTheme theme = StageTheme.of(context);
-    final _QueueCardAction? action = await showInstantTvDialog<_QueueCardAction>(
+    final _QueueCardAction? action = await showTvDialog<_QueueCardAction>(
       context: context,
       barrierColor: const Color(0xB8000000),
       builder: (BuildContext dialogContext) {
+        final bool compactViewport = MediaQuery.sizeOf(dialogContext).height < 460;
         return Theme(
           data: theme.toThemeData(),
           child: Dialog(
             backgroundColor: theme.hudSurfaceElevated,
+            insetPadding: compactViewport
+                ? const EdgeInsets.symmetric(horizontal: 32, vertical: 10)
+                : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
               side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
             ),
             child: SizedBox(
               width: 360,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _QueueItemTile(
-                      item: item,
-                      badgeText: '#${index + 1}',
-                      badgeColor: theme.focusAccent,
-                      embedded: true,
-                    ),
-                    const SizedBox(height: 16),
-                    TvFocusButton(
-                      label: 'Play Now',
-                      icon: Icons.play_arrow_rounded,
-                      variant: TvButtonVariant.primary,
-                      expand: true,
-                      autofocus: true,
-                      selected: true,
-                      onPressed: () => Navigator.of(dialogContext)
-                          .pop(_QueueCardAction.playNow),
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Move Up',
-                      icon: Icons.arrow_upward_rounded,
-                      variant: TvButtonVariant.secondary,
-                      expand: true,
-                      onPressed: index > 0
-                          ? () => Navigator.of(dialogContext)
-                              .pop(_QueueCardAction.moveUp)
-                          : null,
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Move Down',
-                      icon: Icons.arrow_downward_rounded,
-                      variant: TvButtonVariant.secondary,
-                      expand: true,
-                      onPressed: index < totalCount - 1
-                          ? () => Navigator.of(dialogContext)
-                              .pop(_QueueCardAction.moveDown)
-                          : null,
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Remove from Queue',
-                      icon: Icons.delete_outline_rounded,
-                      variant: TvButtonVariant.danger,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext)
-                          .pop(_QueueCardAction.remove),
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Cancel',
-                      variant: TvButtonVariant.subtle,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                    ),
-                  ],
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: EdgeInsets.all(compactViewport ? 14 : 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _QueueItemTile(
+                        item: item,
+                        badgeText: '#${index + 1}',
+                        badgeColor: theme.focusAccent,
+                        embedded: true,
+                      ),
+                      SizedBox(height: compactViewport ? 12 : 16),
+                      TvFocusButton(
+                        label: 'Play Now',
+                        icon: Icons.play_arrow_rounded,
+                        variant: TvButtonVariant.primary,
+                        compact: compactViewport,
+                        expand: true,
+                        autofocus: true,
+                        selected: true,
+                        onPressed: () => Navigator.of(dialogContext)
+                            .pop(_QueueCardAction.playNow),
+                      ),
+                      SizedBox(height: compactViewport ? 6 : 8),
+                      TvFocusButton(
+                        label: 'Move Up',
+                        icon: Icons.arrow_upward_rounded,
+                        variant: TvButtonVariant.secondary,
+                        compact: compactViewport,
+                        expand: true,
+                        onPressed: index > 0
+                            ? () => Navigator.of(dialogContext)
+                                .pop(_QueueCardAction.moveUp)
+                            : null,
+                      ),
+                      SizedBox(height: compactViewport ? 6 : 8),
+                      TvFocusButton(
+                        label: 'Move Down',
+                        icon: Icons.arrow_downward_rounded,
+                        variant: TvButtonVariant.secondary,
+                        compact: compactViewport,
+                        expand: true,
+                        onPressed: index < totalCount - 1
+                            ? () => Navigator.of(dialogContext)
+                                .pop(_QueueCardAction.moveDown)
+                            : null,
+                      ),
+                      SizedBox(height: compactViewport ? 6 : 8),
+                      TvFocusButton(
+                        label: 'Remove from Queue',
+                        icon: Icons.delete_outline_rounded,
+                        variant: TvButtonVariant.danger,
+                        compact: compactViewport,
+                        expand: true,
+                        onPressed: () => Navigator.of(dialogContext)
+                            .pop(_QueueCardAction.remove),
+                      ),
+                      SizedBox(height: compactViewport ? 6 : 8),
+                      TvFocusButton(
+                        label: 'Cancel',
+                        variant: TvButtonVariant.subtle,
+                        compact: compactViewport,
+                        expand: true,
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -247,6 +271,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
 
     switch (action) {
       case _QueueCardAction.playNow:
+        widget.onPlayNowFromQueue?.call();
         await controller.playQueueItemNow(item.id);
       case _QueueCardAction.moveUp:
         controller.moveQueueItem(index, index - 1);
@@ -259,7 +284,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
 
   Future<void> _openPinDialog(_PinEntryMode mode) async {
     final StageTheme theme = StageTheme.of(context);
-    await showInstantTvDialog<void>(
+    await showTvDialog<void>(
       context: context,
       barrierColor: const Color(0xBD000000),
       builder: (BuildContext dialogContext) {
@@ -342,14 +367,12 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                   ),
                   if (widget.onOpenSettings != null) ...<Widget>[
                     TvFocusButton(
-                      label: 'Settings',
+                      label: '',
+                      semanticLabel: 'Settings',
                       icon: Icons.settings_rounded,
                       variant: TvButtonVariant.subtle,
                       compact: true,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 7,
-                      ),
+                      padding: const EdgeInsets.all(7),
                       onPressed: widget.onOpenSettings,
                     ),
                     const SizedBox(width: 6),
@@ -473,11 +496,18 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
 
             // Active tab body
             Expanded(
-              child: switch (_activeTab) {
-                StageDrawerTab.queue => _buildQueueTab(theme, state),
-                StageDrawerTab.keyTempo => _buildKeyTempoTab(theme, state),
-                StageDrawerTab.audio => _buildAudioTab(theme, state),
-              },
+              child: ClipRect(
+                child: TvOneShotSlideScale(
+                  triggerKey: _activeTab,
+                  beginOffset: Offset(0.05 * _tabSlideDirection, 0.0),
+                  duration: kTvMotionTab,
+                  child: switch (_activeTab) {
+                    StageDrawerTab.queue => _buildQueueTab(theme, state),
+                    StageDrawerTab.keyTempo => _buildKeyTempoTab(theme, state),
+                    StageDrawerTab.audio => _buildAudioTab(theme, state),
+                  },
+                ),
+              ),
             ),
           ],
         ),
@@ -488,157 +518,158 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
   Widget _buildQueueTab(StageTheme theme, StageState state) {
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
+    final double sectionGap = widget.isMinimized ? 8 : 12;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TvFocusButton(
-                      label: 'Add Song',
-                      icon: Icons.search_rounded,
-                      variant: TvButtonVariant.primary,
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TvFocusButton(
+                        label: 'Add Song',
+                        icon: Icons.search_rounded,
+                        variant: TvButtonVariant.primary,
+                        compact: true,
+                        expand: true,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        onPressed: widget.onOpenSearch,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TvFocusButton(
+                      label: 'Clear',
+                      icon: Icons.delete_sweep_outlined,
+                      variant: TvButtonVariant.subtle,
                       compact: true,
-                      expand: true,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 9,
                       ),
-                      onPressed: widget.onOpenSearch,
+                      onPressed: state.queue.isNotEmpty
+                          ? () {
+                              controller.clearQueue();
+                            }
+                          : null,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  TvFocusButton(
-                    label: 'Clear',
-                    icon: Icons.delete_sweep_outlined,
-                    variant: TvButtonVariant.subtle,
-                    compact: true,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    onPressed: state.queue.isNotEmpty
-                        ? () {
-                            controller.clearQueue();
-                          }
-                        : null,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (state.currentTrack != null) ...<Widget>[
-                Text(
-                  'NOW PLAYING',
-                  style: TextStyle(
-                    color: theme.focusAccent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.85,
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 6),
-                _QueueItemTile(
-                  item: state.currentTrack!,
-                  badgeText: 'LIVE',
-                  badgeColor: theme.statusGreen,
-                ),
-                const SizedBox(height: 12),
-              ],
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
+                SizedBox(height: sectionGap),
+                if (state.currentTrack != null) ...<Widget>[
                   Text(
-                    'UP NEXT',
+                    'NOW PLAYING',
                     style: TextStyle(
-                      color: theme.textMuted,
+                      color: theme.focusAccent,
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.85,
                     ),
                   ),
-                  if (state.queue.isNotEmpty)
+                  const SizedBox(height: 6),
+                  _QueueItemTile(
+                    item: state.currentTrack!,
+                    badgeText: 'LIVE',
+                    badgeColor: theme.statusGreen,
+                  ),
+                  SizedBox(height: sectionGap),
+                ],
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
                     Text(
-                      'OK for options',
+                      'UP NEXT',
                       style: TextStyle(
                         color: theme.textMuted,
                         fontSize: 11,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.85,
                       ),
                     ),
-                ],
-              ),
-            ],
+                    if (state.queue.isNotEmpty)
+                      Text(
+                        'OK for options',
+                        style: TextStyle(
+                          color: theme.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 6),
-
-        Expanded(
-          child: state.queue.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: theme.stageBackground,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: theme.hudBorder, width: 1.2),
-                    ),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.queue_music_rounded,
-                            color: theme.textMuted,
-                            size: 32,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Queue is empty.\nSelect "Add Song" to search YouTube karaoke.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: theme.textMuted,
-                              fontSize: 13,
-                              height: 1.4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  itemCount: state.queue.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (BuildContext context, int index) {
-                    final QueueItem item = state.queue[index];
-                    return TvFocusCard(
-                      padding: const EdgeInsets.all(10),
-                      borderRadius: 12,
-                      backgroundColor: theme.stageBackground,
-                      onPressed: () =>
-                          _openQueueItemMenu(item, index, state.queue.length),
-                      child: _QueueItemTile(
-                        item: item,
-                        badgeText: '#${index + 1}',
-                        badgeColor: theme.focusAccent,
-                        embedded: true,
-                        showTrailingMenuIcon: true,
-                      ),
-                    );
-                  },
+        if (state.queue.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Container(
+                padding: EdgeInsets.all(widget.isMinimized ? 12 : 18),
+                decoration: BoxDecoration(
+                  color: theme.stageBackground,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: theme.hudBorder, width: 1.2),
                 ),
-        ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(
+                        Icons.queue_music_rounded,
+                        color: theme.textMuted,
+                        size: widget.isMinimized ? 24 : 32,
+                      ),
+                      SizedBox(height: widget.isMinimized ? 4 : 8),
+                      Text(
+                        'Queue is empty.\nSelect "Add Song" to search YouTube karaoke.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: theme.textMuted,
+                          fontSize: 13,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+            sliver: SliverList.separated(
+              itemCount: state.queue.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (BuildContext context, int index) {
+                final QueueItem item = state.queue[index];
+                return TvFocusCard(
+                  padding: const EdgeInsets.all(10),
+                  borderRadius: 12,
+                  backgroundColor: theme.stageBackground,
+                  onPressed: () =>
+                      _openQueueItemMenu(item, index, state.queue.length),
+                  child: _QueueItemTile(
+                    item: item,
+                    badgeText: '#${index + 1}',
+                    badgeColor: theme.focusAccent,
+                    embedded: true,
+                    showTrailingMenuIcon: true,
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }
@@ -851,7 +882,8 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
     final bool vocalCutOn = track?.vocalCut ?? false;
     final double effectiveVocalVol =
         track?.effectiveVocalVolume ?? kMaxVocalVolume;
-    final bool lyricsOn = track?.lyricsEnabled ?? false;
+    final bool lyricsOn =
+        widget.isMinimized || (track?.lyricsEnabled ?? false);
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
 
@@ -985,9 +1017,11 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             backgroundColor: theme.stageBackground,
             accentColor: lyricsOn ? theme.focusAccent : null,
             selected: lyricsOn,
-            onPressed: () async {
-              await controller.setLyricsEnabled(!lyricsOn);
-            },
+            onPressed: widget.isMinimized
+                ? () {}
+                : () async {
+                    await controller.setLyricsEnabled(!lyricsOn);
+                  },
             child: Row(
               children: <Widget>[
                 Container(
@@ -1023,16 +1057,19 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        !lyricsOn
-                            ? 'Show synced LRCLIB & YouTube captions.'
-                            : state.isLoadingLyrics
-                                ? 'Searching lyrics...'
-                                : state.lyricsAvailable
-                                    ? (state.activeLyrics?.granularity ==
-                                            LyricsTimingGranularity.wordSynced
-                                        ? 'Word-synced lyrics loaded'
-                                        : 'Synced lyrics loaded')
-                                    : 'No synced lyrics',
+                        widget.isMinimized
+                            ? 'Kept on while player is minimized'
+                            : !lyricsOn
+                                ? 'Show synced LRCLIB & YouTube captions.'
+                                : state.isLoadingLyrics
+                                    ? 'Searching lyrics...'
+                                    : state.lyricsAvailable
+                                        ? (state.activeLyrics?.granularity ==
+                                                LyricsTimingGranularity
+                                                    .wordSynced
+                                            ? 'Word-synced lyrics loaded'
+                                            : 'Synced lyrics loaded')
+                                        : 'No synced lyrics',
                         style: TextStyle(
                           color: theme.textMuted,
                           fontSize: 11.5,
@@ -1134,39 +1171,62 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     ),
                   ],
                 ),
-                if (_diagnosticsExpanded) ...<Widget>[
-                  const SizedBox(height: 10),
-                  Divider(color: theme.hudBorder, height: 1),
-                  const SizedBox(height: 10),
-                  Text(
-                    'STREAM TELEMETRY',
-                    style: TextStyle(
-                      color: theme.focusAccent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                    ),
+                AnimatedSize(
+                  duration: tvMotionDuration(
+                    context,
+                    const Duration(milliseconds: 160),
                   ),
-                  const SizedBox(height: 8),
-                  _TelemetryRow(label: 'Source Mode', value: mode),
-                  const _TelemetryRow(label: 'Video Cap', value: '<= 1080p30'),
-                  _TelemetryRow(label: 'Active Video', value: resolution),
-                  _TelemetryRow(
-                    label: 'Video Codec',
-                    value: resolved?.videoCodec ?? '--',
-                  ),
-                  _TelemetryRow(
-                    label: 'Audio Codec',
-                    value: resolved?.audioCodec ?? '--',
-                  ),
-                  _TelemetryRow(label: 'Audio Bitrate', value: audioBitrate),
-                  _TelemetryRow(
-                    label: 'Next Track',
-                    value: state.isNextTrackPreloaded
-                        ? 'PRELOADED'
-                        : (state.hasNext ? 'QUEUED' : '--'),
-                  ),
-                ],
+                  curve: kTvCurveEnter,
+                  alignment: Alignment.topCenter,
+                  child: _diagnosticsExpanded
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const SizedBox(height: 10),
+                            Divider(color: theme.hudBorder, height: 1),
+                            const SizedBox(height: 10),
+                            Text(
+                              'STREAM TELEMETRY',
+                              style: TextStyle(
+                                color: theme.focusAccent,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _TelemetryRow(label: 'Source Mode', value: mode),
+                            const _TelemetryRow(
+                              label: 'Video Cap',
+                              value: '<= 1080p30',
+                            ),
+                            _TelemetryRow(
+                              label: 'Active Video',
+                              value: resolution,
+                            ),
+                            _TelemetryRow(
+                              label: 'Video Codec',
+                              value: resolved?.videoCodec ?? '--',
+                            ),
+                            _TelemetryRow(
+                              label: 'Audio Codec',
+                              value: resolved?.audioCodec ?? '--',
+                            ),
+                            _TelemetryRow(
+                              label: 'Audio Bitrate',
+                              value: audioBitrate,
+                            ),
+                            _TelemetryRow(
+                              label: 'Next Track',
+                              value: state.isNextTrackPreloaded
+                                  ? 'PRELOADED'
+                                  : (state.hasNext ? 'QUEUED' : '--'),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),
@@ -1406,6 +1466,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     ),
                     onPressed: () {
                       controller.triggerSfx(_kSfxButtons[i].id);
+                      widget.onSfxTriggered?.call(_kSfxButtons[i].label);
                     },
                   ),
                 ),
@@ -1430,6 +1491,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     ),
                     onPressed: () {
                       controller.triggerSfx(_kSfxButtons[i].id);
+                      widget.onSfxTriggered?.call(_kSfxButtons[i].label);
                     },
                   ),
                 ),
@@ -1502,20 +1564,25 @@ class _HostPinDialogState extends State<_HostPinDialog> {
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
     final bool isSet = widget.mode == _PinEntryMode.setAndLock;
+    final bool compactViewport = MediaQuery.sizeOf(context).height < 460;
     return Dialog(
       backgroundColor: theme.hudSurfaceElevated,
+      insetPadding: compactViewport
+          ? const EdgeInsets.symmetric(horizontal: 32, vertical: 10)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
       ),
       child: SizedBox(
         width: 340,
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: EdgeInsets.all(compactViewport ? 14 : 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
               Text(
                 isSet ? 'Set 4-Digit Host PIN' : 'Enter Host PIN',
                 textAlign: TextAlign.center,
@@ -1635,6 +1702,7 @@ class _HostPinDialogState extends State<_HostPinDialog> {
             ],
           ),
         ),
+        ),
       ),
     );
   }
@@ -1664,7 +1732,9 @@ class _SegmentedMeter extends StatelessWidget {
                 index < centerIndex &&
                 index >= activeIndex);
         return Expanded(
-          child: Container(
+          child: AnimatedContainer(
+            duration: tvMotionDuration(context, kTvMotionFast),
+            curve: kTvCurveEnter,
             height: active ? 12 : 7,
             margin: const EdgeInsets.symmetric(horizontal: 1.2),
             decoration: BoxDecoration(

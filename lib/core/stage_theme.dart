@@ -360,7 +360,17 @@ class StageTheme extends ThemeExtension<StageTheme> {
     return Theme.of(context).extension<StageTheme>() ?? midnightLounge;
   }
 
+  static final Map<StageThemeId, ThemeData> _presetThemeDataCache =
+      <StageThemeId, ThemeData>{};
+
   ThemeData toThemeData() {
+    if (identical(this, fromId(id))) {
+      return _presetThemeDataCache.putIfAbsent(id, _buildThemeData);
+    }
+    return _buildThemeData();
+  }
+
+  ThemeData _buildThemeData() {
     final ThemeData base = brightness == Brightness.light
         ? ThemeData.light(useMaterial3: true)
         : ThemeData.dark(useMaterial3: true);

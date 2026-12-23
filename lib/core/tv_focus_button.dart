@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'stage_theme.dart';
+import 'tv_motion.dart';
 
 /// Visual hierarchy variants for 10-foot TV focusable buttons.
 enum TvButtonVariant { primary, secondary, subtle, danger }
@@ -27,6 +28,7 @@ class TvFocusButton extends StatefulWidget {
     this.padding,
     this.onFocusChange,
     this.accentColor,
+    this.semanticLabel,
   });
 
   final String label;
@@ -43,6 +45,7 @@ class TvFocusButton extends StatefulWidget {
   final EdgeInsetsGeometry? padding;
   final ValueChanged<bool>? onFocusChange;
   final Color? accentColor;
+  final String? semanticLabel;
 
   @override
   State<TvFocusButton> createState() => _TvFocusButtonState();
@@ -217,28 +220,35 @@ class _TvFocusButtonState extends State<TvFocusButton> {
             ],
           );
 
-    final Widget rowContent = Row(
-      mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
-      mainAxisAlignment: widget.subtitle != null
-          ? MainAxisAlignment.start
-          : MainAxisAlignment.center,
-      children: <Widget>[
-        if (widget.icon != null) ...<Widget>[
-          Icon(
+    final bool hasLabel = widget.label.isNotEmpty || widget.subtitle != null;
+    final Widget rowContent = !hasLabel && widget.icon != null
+        ? Icon(
             widget.icon,
             size: widget.compact ? 18 : 20,
             color: iconColor,
-          ),
-          const SizedBox(width: 8),
-        ],
-        if (widget.expand)
-          Expanded(child: textContent)
-        else
-          Flexible(child: textContent),
-      ],
-    );
+          )
+        : Row(
+            mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: widget.subtitle != null
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.center,
+            children: <Widget>[
+              if (widget.icon != null) ...<Widget>[
+                Icon(
+                  widget.icon,
+                  size: widget.compact ? 18 : 20,
+                  color: iconColor,
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (widget.expand)
+                Expanded(child: textContent)
+              else
+                Flexible(child: textContent),
+            ],
+          );
 
-    return FocusableActionDetector(
+    final Widget button = FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (bool focused) {
@@ -274,9 +284,17 @@ class _TvFocusButtonState extends State<TvFocusButton> {
         onTap: enabled ? _trigger : null,
         child: AnimatedScale(
           scale: _isFocused ? 1.04 : 1.0,
-          duration: const Duration(milliseconds: 110),
+          duration: tvMotionDuration(
+            context,
+            const Duration(milliseconds: 110),
+          ),
           curve: Curves.easeOut,
-          child: Container(
+          child: AnimatedContainer(
+            duration: tvMotionDuration(
+              context,
+              const Duration(milliseconds: 110),
+            ),
+            curve: Curves.easeOut,
             constraints: widget.minHeight != null
                 ? BoxConstraints(minHeight: widget.minHeight!)
                 : null,
@@ -296,5 +314,14 @@ class _TvFocusButtonState extends State<TvFocusButton> {
         ),
       ),
     );
+    if (widget.semanticLabel != null) {
+      return Semantics(
+        label: widget.semanticLabel,
+        button: true,
+        enabled: enabled,
+        child: button,
+      );
+    }
+    return button;
   }
 }

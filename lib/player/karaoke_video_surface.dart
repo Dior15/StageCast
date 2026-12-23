@@ -10,7 +10,12 @@ import '../core/constants.dart';
 /// Hybrid Composition (`initExpensiveAndroidView`) so hardware video decoders
 /// composite directly to the display plane without TextureView overhead.
 class KaraokeVideoSurface extends StatelessWidget {
-  const KaraokeVideoSurface({super.key});
+  const KaraokeVideoSurface({
+    super.key,
+    this.onSurfaceCreated,
+  });
+
+  final VoidCallback? onSurfaceCreated;
 
   @override
   Widget build(BuildContext context) {
@@ -46,7 +51,10 @@ class KaraokeVideoSurface extends StatelessWidget {
             creationParamsCodec: const StandardMessageCodec(),
             onFocus: () => params.onFocusChanged(true),
           )
-            ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+            ..addOnPlatformViewCreatedListener((int id) {
+              params.onPlatformViewCreated(id);
+              onSurfaceCreated?.call();
+            })
             ..create();
         },
       ),

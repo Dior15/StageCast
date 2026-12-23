@@ -242,8 +242,9 @@ void main() {
       (WidgetTester tester) async {
     await pumpStage(tester);
 
-    // Open from Idle top bar
-    await tester.tap(find.text('Settings'));
+    // Open from Idle top bar (icon-only button with no visible "Settings" text)
+    expect(find.text('Settings'), findsNothing);
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     expect(find.byType(SettingsModal), findsOneWidget);
     expect(find.text('Appearance'), findsOneWidget);
@@ -255,19 +256,29 @@ void main() {
     // Close with BACK
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(SettingsModal), findsNothing);
 
     // Open from Side Drawer header
     await tester.tap(find.text('Controls (0)'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Stage Controls'), findsOneWidget);
-    await tester.tap(
+    expect(
       find.descendant(
         of: find.byType(StageDrawer),
         matching: find.text('Settings'),
       ),
+      findsNothing,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(StageDrawer),
+        matching: find.byIcon(Icons.settings_rounded),
+      ),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(SettingsModal), findsOneWidget);
     expect(find.text('Stage Controls'), findsNothing);
     assertNoBlurOrOpacity();
@@ -277,7 +288,7 @@ void main() {
       (WidgetTester tester) async {
     final ProviderContainer container = await pumpStage(tester);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
 
     await tester.tap(find.text('Golden Stage'));
@@ -322,7 +333,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Check Settings modal at 1.20x.
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     expect(tester.takeException(), isNull);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -402,7 +413,7 @@ void main() {
       (WidgetTester tester) async {
     final ProviderContainer container = await pumpStage(tester);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     await tester.tap(find.text('Phone Remote'));
     await tester.pump();
@@ -421,7 +432,7 @@ void main() {
     expect(find.text('Scan with your phone to queue a song'), findsNothing);
 
     // Toggle back ON
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     await tester.tap(find.text('Phone Remote'));
     await tester.pump();
@@ -508,7 +519,7 @@ void main() {
         );
     await container.read(appSettingsProvider.notifier).setUiScale(1.20);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     await tester.tap(find.text('Data & About'));
     await tester.pump();
@@ -542,7 +553,7 @@ void main() {
     final ProviderContainer container = await pumpStage(tester);
     await container.read(appSettingsProvider.notifier).setUiScale(1.20);
 
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
     expect(tester.takeException(), isNull);
 
@@ -584,7 +595,7 @@ void main() {
       'Settings cards scale unclipped at 1.0x and 0.85x UI scale and selected theme card has no top accent bar',
       (WidgetTester tester) async {
     final ProviderContainer container = await pumpStage(tester);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
 
     for (final double scale in <double>[1.0, 0.85]) {
@@ -689,5 +700,177 @@ void main() {
     }
 
     assertNoBlurOrOpacity();
+  });
+
+  testWidgets(
+      'confirming a theme with D-pad keeps focus on the selected theme card and preserves SettingsModal',
+      (WidgetTester tester) async {
+    Future<void> verifyThemeFocusFlow(ProviderContainer container) async {
+      void expectFocusInThemeCard(String label) {
+        final Finder cardFinder = find.ancestor(
+          of: find.text(label),
+          matching: find.byType(TvFocusCard),
+        );
+        expect(cardFinder, findsOneWidget);
+        final Element? focusedElement =
+            FocusManager.instance.primaryFocus?.context as Element?;
+        expect(focusedElement, isNotNull);
+        expect(
+          find.ancestor(
+            of: find.byElementPredicate((Element e) => e == focusedElement),
+            matching: cardFinder,
+          ),
+          findsOneWidget,
+          reason: 'Expected D-pad focus to remain inside "$label" card',
+        );
+      }
+
+      await tester.tap(find.byIcon(Icons.settings_rounded));
+      await tester.pump();
+      final Element modalElement = tester.element(find.byType(SettingsModal));
+
+      // Appearance -> Midnight Lounge -> Golden Stage
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expectFocusInThemeCard('Midnight Lounge');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expectFocusInThemeCard('Golden Stage');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themeId,
+        equals(StageThemeId.goldenStage),
+      );
+      expect(
+        StageTheme.of(tester.element(find.byType(SettingsModal))).id,
+        equals(StageThemeId.goldenStage),
+      );
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Golden Stage');
+
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Golden Stage');
+
+      // Golden Stage -> Daylight Studio
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expectFocusInThemeCard('Daylight Studio');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themeId,
+        equals(StageThemeId.daylightStudio),
+      );
+      expect(
+        StageTheme.of(tester.element(find.byType(SettingsModal))).id,
+        equals(StageThemeId.daylightStudio),
+      );
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Daylight Studio');
+
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Daylight Studio');
+
+      // Daylight Studio -> Golden Stage -> Midnight Lounge
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expectFocusInThemeCard('Midnight Lounge');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(
+        container.read(appSettingsProvider).themeId,
+        equals(StageThemeId.midnightLounge),
+      );
+      expect(
+        StageTheme.of(tester.element(find.byType(SettingsModal))).id,
+        equals(StageThemeId.midnightLounge),
+      );
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Midnight Lounge');
+
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        identical(tester.element(find.byType(SettingsModal)), modalElement),
+        isTrue,
+      );
+      expectFocusInThemeCard('Midnight Lounge');
+      assertNoBlurOrOpacity();
+    }
+
+    // 1. Real StageCastApp path (Consumer-wrapped MaterialApp with reactive theme & Duration.zero)
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final ProviderContainer reactiveContainer = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider.overrideWithValue(_FakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+        settingsStorageProvider.overrideWithValue(storage),
+        localRemoteServerProvider.overrideWith((Ref ref) {
+          spyServer = _SpyLocalRemoteServer(
+            extractor: ref.read(streamExtractorProvider),
+            stageController: ref.read(stageControllerProvider.notifier),
+            readStageState: () => ref.read(stageControllerProvider),
+            onInfoChanged: (RemoteServerInfo info) {
+              ref.read(remoteServerInfoProvider.notifier).update(info);
+            },
+          );
+          return spyServer;
+        }),
+      ],
+    );
+    addTearDown(reactiveContainer.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: reactiveContainer,
+        child: Consumer(
+          builder: (BuildContext context, WidgetRef ref, Widget? child) {
+            final AppSettings settings = ref.watch(appSettingsProvider);
+            return MaterialApp(
+              theme: settings.theme.toThemeData(),
+              themeAnimationDuration: Duration.zero,
+              home: const StageScreen(),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    await verifyThemeFocusFlow(reactiveContainer);
+
+    // 2. Fixed-theme MaterialApp path (even when ancestor theme differs from StageTheme)
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    final ProviderContainer fixedContainer = await pumpStage(tester);
+    await verifyThemeFocusFlow(fixedContainer);
   });
 }

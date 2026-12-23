@@ -34,7 +34,7 @@ class HomeShelfCardData {
 /// Enforces `cacheWidth: 320` on thumbnails, static loading placeholders (no
 /// idle animations), zero `BackdropFilter`/`Opacity` layers, unclipped `1.04x`
 /// focus scaling, and row-isolated horizontal D-pad traversal.
-class HomeVideoShelf extends StatelessWidget {
+class HomeVideoShelf extends StatefulWidget {
   const HomeVideoShelf({
     super.key,
     required this.title,
@@ -68,13 +68,104 @@ class HomeVideoShelf extends StatelessWidget {
   final VoidCallback onMoveUp;
   final VoidCallback onMoveDown;
 
+  @override
+  State<HomeVideoShelf> createState() => HomeVideoShelfState();
+}
+
+class HomeVideoShelfState extends State<HomeVideoShelf> {
   static const double _kRailHeight = 206.0;
   static const double _kCardWidth = 232.0;
   static const double _kThumbHeight = 114.0;
+  static const double _kHorizontalPadding = 8.0;
+  static const double _kItemGap = 12.0;
+
+  final ScrollController _scrollController = ScrollController();
+  final List<FocusNode> _extraFocusNodes = <FocusNode>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncExtraFocusNodes();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeVideoShelf oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncExtraFocusNodes();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    for (final FocusNode node in _extraFocusNodes) {
+      node.dispose();
+    }
+    _extraFocusNodes.clear();
+    super.dispose();
+  }
+
+  void _syncExtraFocusNodes() {
+    final int needed = (widget.items.length - 1).clamp(0, 10000);
+    while (_extraFocusNodes.length < needed) {
+      final int idx = _extraFocusNodes.length + 1;
+      _extraFocusNodes.add(
+        FocusNode(debugLabel: '${widget.title}:$idx'),
+      );
+    }
+    while (_extraFocusNodes.length > needed) {
+      _extraFocusNodes.removeLast().dispose();
+    }
+  }
+
+  FocusNode _focusNodeForIndex(int index) {
+    if (index == 0) return widget.firstItemFocusNode;
+    return _extraFocusNodes[index - 1];
+  }
+
+  /// Scrolls horizontally to bring [videoId] into view and requests D-pad focus
+  /// on that card. Returns `true` if a matching card was found in this shelf.
+  bool focusVideo(String videoId, {String? singerName}) {
+    int index = -1;
+    if (singerName != null) {
+      index = widget.items.indexWhere(
+        (HomeShelfCardData item) =>
+            item.track.videoId == videoId && item.singerName == singerName,
+      );
+    }
+    if (index == -1) {
+      index = widget.items.indexWhere(
+        (HomeShelfCardData item) => item.track.videoId == videoId,
+      );
+    }
+    if (index == -1) return false;
+
+    _syncExtraFocusNodes();
+    final FocusNode target = _focusNodeForIndex(index);
+
+    if (_scrollController.hasClients) {
+      final double cardCenter =
+          _kHorizontalPadding + index * (_kCardWidth + _kItemGap) + _kCardWidth / 2;
+      final double targetOffset =
+          (cardCenter - _scrollController.position.viewportDimension / 2)
+              .clamp(0.0, _scrollController.position.maxScrollExtent);
+      _scrollController.jumpTo(targetOffset);
+    }
+
+    if (target.canRequestFocus && target.context != null) {
+      target.requestFocus();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && target.canRequestFocus && target.context != null) {
+          target.requestFocus();
+        }
+      });
+    }
+    return true;
+  }
 
   bool _moveHorizontal({required bool forward}) {
     final FocusNode? primary = FocusManager.instance.primaryFocus;
-    final List<FocusNode> nodes = rowFocusNode.traversalDescendants
+    final List<FocusNode> nodes = widget.rowFocusNode.traversalDescendants
         .where((FocusNode n) => n.canRequestFocus && !n.skipTraversal)
         .toList()
       ..sort((FocusNode a, FocusNode b) => a.rect.left.compareTo(b.rect.left));
@@ -97,11 +188,11 @@ class HomeVideoShelf extends StatelessWidget {
     }
     final LogicalKeyboardKey key = event.logicalKey;
     if (key == LogicalKeyboardKey.arrowUp) {
-      onMoveUp();
+      widget.onMoveUp();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      onMoveDown();
+      widget.onMoveDown();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
@@ -118,7 +209,7 @@ class HomeVideoShelf extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
-    final Color chipAccent = defaultChipAccent ?? theme.textMuted;
+    final Color chipAccent = widget.defaultChipAccent ?? theme.textMuted;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -127,7 +218,7 @@ class HomeVideoShelf extends StatelessWidget {
         Row(
           children: <Widget>[
             Text(
-              title,
+              widget.title,
               style: TextStyle(
                 color: theme.textMuted,
                 fontSize: 12,
@@ -139,19 +230,19 @@ class HomeVideoShelf extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(
-                color: defaultChipAccent != null
+                color: widget.defaultChipAccent != null
                     ? theme.focusSurface
                     : theme.stageSurfaceElevated,
                 borderRadius: BorderRadius.circular(5),
                 border: Border.all(
-                  color: defaultChipAccent != null
+                  color: widget.defaultChipAccent != null
                       ? theme.selectedBorder
                       : theme.hudBorder,
                   width: 1.0,
                 ),
               ),
               child: Text(
-                defaultChipLabel,
+                widget.defaultChipLabel,
                 style: TextStyle(
                   color: chipAccent,
                   fontSize: 9.5,
@@ -160,7 +251,7 @@ class HomeVideoShelf extends StatelessWidget {
                 ),
               ),
             ),
-            if (isLoading && items.isNotEmpty) ...<Widget>[
+            if (widget.isLoading && widget.items.isNotEmpty) ...<Widget>[
               const SizedBox(width: 8),
               SizedBox(
                 width: 14,
@@ -180,23 +271,26 @@ class HomeVideoShelf extends StatelessWidget {
   }
 
   Widget _buildBody(StageTheme theme) {
-    if (isLoading && items.isEmpty) {
+    if (widget.isLoading && widget.items.isEmpty) {
       return SizedBox(
         height: _kRailHeight,
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          padding: const EdgeInsets.symmetric(
+            vertical: 8,
+            horizontal: _kHorizontalPadding,
+          ),
           itemCount: 4,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
+          separatorBuilder: (_, _) => const SizedBox(width: _kItemGap),
           itemBuilder: (_, _) => _buildPlaceholderCard(theme),
         ),
       );
     }
 
-    if (errorMessage != null && items.isEmpty) {
+    if (widget.errorMessage != null && widget.items.isEmpty) {
       return Focus(
-        focusNode: rowFocusNode,
+        focusNode: widget.rowFocusNode,
         skipTraversal: true,
         canRequestFocus: false,
         onKeyEvent: _handleRowKeyEvent,
@@ -220,7 +314,7 @@ class HomeVideoShelf extends StatelessWidget {
                 const SizedBox(width: 14),
                 Expanded(
                   child: Text(
-                    errorMessage!,
+                    widget.errorMessage!,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -230,15 +324,15 @@ class HomeVideoShelf extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (onRetry != null) ...<Widget>[
+                if (widget.onRetry != null) ...<Widget>[
                   const SizedBox(width: 14),
                   TvFocusButton(
-                    focusNode: firstItemFocusNode,
+                    focusNode: widget.firstItemFocusNode,
                     label: 'Retry',
                     icon: Icons.refresh_rounded,
                     variant: TvButtonVariant.primary,
                     compact: true,
-                    onPressed: onRetry,
+                    onPressed: widget.onRetry,
                   ),
                 ],
               ],
@@ -248,7 +342,7 @@ class HomeVideoShelf extends StatelessWidget {
       );
     }
 
-    if (items.isEmpty) {
+    if (widget.items.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Container(
@@ -269,7 +363,7 @@ class HomeVideoShelf extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  emptyMessage ?? 'No videos available right now.',
+                  widget.emptyMessage ?? 'No videos available right now.',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -285,22 +379,29 @@ class HomeVideoShelf extends StatelessWidget {
       );
     }
 
+    _syncExtraFocusNodes();
+
     return Focus(
-      focusNode: rowFocusNode,
+      focusNode: widget.rowFocusNode,
       skipTraversal: true,
       canRequestFocus: false,
       onKeyEvent: _handleRowKeyEvent,
       child: SizedBox(
         height: _kRailHeight,
         child: ListView.separated(
+          controller: _scrollController,
           scrollDirection: Axis.horizontal,
           cacheExtent: 2000,
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-          itemCount: items.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 12),
+          padding: const EdgeInsets.symmetric(
+            vertical: 8,
+            horizontal: _kHorizontalPadding,
+          ),
+          itemCount: widget.items.length,
+          separatorBuilder: (_, _) => const SizedBox(width: _kItemGap),
           itemBuilder: (BuildContext context, int index) {
-            final HomeShelfCardData item = items[index];
-            final bool isInQueue = queuedVideoIds.contains(item.track.videoId);
+            final HomeShelfCardData item = widget.items[index];
+            final bool isInQueue =
+                widget.queuedVideoIds.contains(item.track.videoId);
             final String badgeText = isInQueue ? 'IN QUEUE' : item.badgeLabel;
             final Color badgeBorder = isInQueue
                 ? theme.focusAccent
@@ -312,8 +413,8 @@ class HomeVideoShelf extends StatelessWidget {
             return SizedBox(
               width: _kCardWidth,
               child: TvFocusCard(
-                focusNode: index == 0 ? firstItemFocusNode : null,
-                onPressed: () => onItemPressed(item),
+                focusNode: _focusNodeForIndex(index),
+                onPressed: () => widget.onItemPressed(item),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[

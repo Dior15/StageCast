@@ -86,6 +86,7 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
       title: 'StageCast',
       debugShowCheckedModeBanner: false,
       theme: settings.theme.toThemeData(),
+      themeAnimationDuration: Duration.zero,
       home: const StageScreen(),
     );
   }

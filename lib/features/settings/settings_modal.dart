@@ -10,6 +10,7 @@ import '../../core/tv_dialog.dart';
 import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
 import '../../core/tv_keycap_hint.dart';
+import '../../core/tv_motion.dart';
 import '../../core/tv_stepper_pill.dart';
 import '../../core/tv_ui_scale_box.dart';
 import '../../server/local_remote_server.dart';
@@ -27,10 +28,14 @@ class SettingsModal extends ConsumerStatefulWidget {
     super.key,
     required this.onClose,
     this.initialCategory = SettingsCategory.appearance,
+    this.paintBackdrop = true,
+    this.isMinimized = false,
   });
 
   final VoidCallback onClose;
   final SettingsCategory initialCategory;
+  final bool paintBackdrop;
+  final bool isMinimized;
 
   @override
   ConsumerState<SettingsModal> createState() => _SettingsModalState();
@@ -91,73 +96,79 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
     bool destructive = false,
   }) async {
     final StageTheme theme = StageTheme.of(context);
-    final bool? confirmed = await showInstantTvDialog<bool>(
+    final bool? confirmed = await showTvDialog<bool>(
       context: context,
       barrierColor: const Color(0xBD000000),
       builder: (BuildContext dialogContext) {
+        final bool compactViewport = MediaQuery.sizeOf(dialogContext).height < 460;
         return Theme(
           data: theme.toThemeData(),
           child: Dialog(
             backgroundColor: theme.hudSurfaceElevated,
+            insetPadding: compactViewport
+                ? const EdgeInsets.symmetric(horizontal: 32, vertical: 10)
+                : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
               side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
             ),
             child: SizedBox(
               width: 390,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      style: TextStyle(
-                        color: theme.textPrimary,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      message,
-                      style: TextStyle(
-                        color: theme.textSecondary,
-                        fontSize: 13.5,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: TvFocusButton(
-                            label: 'Cancel',
-                            variant: TvButtonVariant.subtle,
-                            compact: true,
-                            expand: true,
-                            autofocus: true,
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(false),
-                          ),
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: EdgeInsets.all(compactViewport ? 16 : 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        style: TextStyle(
+                          color: theme.textPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TvFocusButton(
-                            label: confirmLabel,
-                            variant: destructive
-                                ? TvButtonVariant.danger
-                                : TvButtonVariant.primary,
-                            compact: true,
-                            expand: true,
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(true),
-                          ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        message,
+                        style: TextStyle(
+                          color: theme.textSecondary,
+                          fontSize: 13.5,
+                          height: 1.35,
                         ),
-                      ],
-                    ),
-                  ],
+                      ),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: TvFocusButton(
+                              label: 'Cancel',
+                              variant: TvButtonVariant.subtle,
+                              compact: true,
+                              expand: true,
+                              autofocus: true,
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(false),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TvFocusButton(
+                              label: confirmLabel,
+                              variant: destructive
+                                  ? TvButtonVariant.danger
+                                  : TvButtonVariant.primary,
+                              compact: true,
+                              expand: true,
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(true),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -174,13 +185,15 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
     final AppSettings settings = ref.watch(appSettingsProvider);
     final RemoteServerInfo serverInfo = ref.watch(remoteServerInfoProvider);
 
-    return FocusScope(
-      autofocus: true,
-      child: ColoredBox(
-        color: theme.modalBackdrop,
-        child: Padding(
-          padding: tvOverscanPadding(settings.uiScale),
-          child: Column(
+    final EdgeInsets overscan = tvOverscanPadding(settings.uiScale);
+    final Widget content = Padding(
+      padding: EdgeInsets.fromLTRB(
+        overscan.left,
+        overscan.top,
+        overscan.right,
+        widget.isMinimized ? 8.0 : overscan.bottom,
+      ),
+      child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               // Header bar
@@ -312,22 +325,31 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                               }
                               return KeyEventResult.ignored;
                             },
-                            child: SingleChildScrollView(
-                              key: ValueKey<SettingsCategory>(_activeCategory),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 16,
+                            child: TvOneShotSlideScale(
+                              triggerKey: _activeCategory,
+                              beginOffset: const Offset(0.0, 0.025),
+                              duration: kTvMotionTab,
+                              child: SingleChildScrollView(
+                                key: ValueKey<SettingsCategory>(_activeCategory),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 16,
+                                ),
+                                child: switch (_activeCategory) {
+                                  SettingsCategory.appearance =>
+                                    _buildAppearancePane(theme, settings),
+                                  SettingsCategory.remote =>
+                                    _buildRemotePane(
+                                      theme,
+                                      settings,
+                                      serverInfo,
+                                    ),
+                                  SettingsCategory.playback =>
+                                    _buildPlaybackPane(theme, settings),
+                                  SettingsCategory.data =>
+                                    _buildDataPane(theme, settings),
+                                },
                               ),
-                              child: switch (_activeCategory) {
-                                SettingsCategory.appearance =>
-                                  _buildAppearancePane(theme, settings),
-                                SettingsCategory.remote =>
-                                  _buildRemotePane(theme, settings, serverInfo),
-                                SettingsCategory.playback =>
-                                  _buildPlaybackPane(theme, settings),
-                                SettingsCategory.data =>
-                                  _buildDataPane(theme, settings),
-                              },
                             ),
                           ),
                         ),
@@ -359,8 +381,13 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
               ),
             ],
           ),
-        ),
-      ),
+    );
+
+    return FocusScope(
+      autofocus: true,
+      child: widget.paintBackdrop
+          ? ColoredBox(color: theme.modalBackdrop, child: content)
+          : content,
     );
   }
 
@@ -372,6 +399,39 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
       (SettingsCategory.playback, 'Playback', Icons.tune_rounded),
       (SettingsCategory.data, 'Data & About', Icons.storage_rounded),
     ];
+
+    final bool compactViewport = MediaQuery.sizeOf(context).height < 460;
+    final Widget railColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (int i = 0; i < categories.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(height: 8),
+          TvFocusButton(
+            focusNode: _categoryFocusNodes[categories[i].$1],
+            label: categories[i].$2,
+            icon: categories[i].$3,
+            variant: _activeCategory == categories[i].$1
+                ? TvButtonVariant.primary
+                : TvButtonVariant.subtle,
+            selected: _activeCategory == categories[i].$1,
+            autofocus: _activeCategory == categories[i].$1,
+            compact: true,
+            expand: true,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 11,
+            ),
+            onFocusChange: (bool focused) {
+              if (focused && _activeCategory != categories[i].$1) {
+                setState(() => _activeCategory = categories[i].$1);
+              }
+            },
+            onPressed: () =>
+                _selectCategory(categories[i].$1, requestFocus: true),
+          ),
+        ],
+      ],
+    );
 
     return Container(
       padding: const EdgeInsets.all(10),
@@ -409,37 +469,9 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
           }
           return KeyEventResult.ignored;
         },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            for (int i = 0; i < categories.length; i++) ...<Widget>[
-              if (i > 0) const SizedBox(height: 8),
-              TvFocusButton(
-                focusNode: _categoryFocusNodes[categories[i].$1],
-                label: categories[i].$2,
-                icon: categories[i].$3,
-                variant: _activeCategory == categories[i].$1
-                    ? TvButtonVariant.primary
-                    : TvButtonVariant.subtle,
-                selected: _activeCategory == categories[i].$1,
-                autofocus: _activeCategory == categories[i].$1,
-                compact: true,
-                expand: true,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
-                ),
-                onFocusChange: (bool focused) {
-                  if (focused && _activeCategory != categories[i].$1) {
-                    setState(() => _activeCategory = categories[i].$1);
-                  }
-                },
-                onPressed: () =>
-                    _selectCategory(categories[i].$1, requestFocus: true),
-              ),
-            ],
-          ],
-        ),
+        child: compactViewport
+            ? SingleChildScrollView(child: railColumn)
+            : railColumn,
       ),
     );
   }

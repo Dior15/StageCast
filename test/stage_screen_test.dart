@@ -13,13 +13,16 @@ import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
+import 'package:stagecast/features/queue/stage_drawer.dart';
 import 'package:stagecast/features/search/tv_search_modal.dart';
 import 'package:stagecast/features/settings/app_settings.dart';
+import 'package:stagecast/features/settings/settings_modal.dart';
 import 'package:stagecast/features/stage/home_feed_controller.dart';
 import 'package:stagecast/features/stage/lyrics_overlay.dart';
 import 'package:stagecast/features/stage/stage_screen.dart';
 import 'package:stagecast/features/stage/transition_banner.dart';
 import 'package:stagecast/player/karaoke_player_controller.dart';
+import 'package:stagecast/player/karaoke_video_surface.dart';
 import 'package:stagecast/server/local_remote_server.dart';
 
 class _WidgetFakeLyricsRepository implements LyricsRepository {
@@ -356,7 +359,7 @@ void main() {
     // Wait 3 seconds -> HUD auto-hides and compact corner badge appears.
     expect(kHudAutoHideDuration, equals(const Duration(seconds: 3)));
     await tester.pump(kHudAutoHideDuration);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Pause'), findsNothing);
     expect(find.textContaining('OK: HUD'), findsOneWidget);
 
@@ -386,6 +389,7 @@ void main() {
     // MENU opens the 380dp Side Drawer with 3 tabs.
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Stage Controls'), findsOneWidget);
     expect(find.text('Key & Tempo'), findsOneWidget);
     expect(find.text('Audio & Sync'), findsOneWidget);
@@ -393,33 +397,69 @@ void main() {
     // Switch to Audio & Sync tab -> user-first order, collapsible telemetry.
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('PARTY SOUNDBOARD'), findsOneWidget);
     expect(find.text('A/V SYNC OFFSET'), findsOneWidget);
     expect(find.text('HOST PIN LOCK'), findsOneWidget);
     expect(find.text('STREAM TELEMETRY'), findsNothing);
 
+    await tester.ensureVisible(find.text('Applause'));
+    await tester.tap(find.text('Applause'));
+    await tester.pump();
+    expect(find.text('SFX: Applause'), findsOneWidget);
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'playSfx' &&
+            (c.arguments as Map<Object?, Object?>)['sfxId'] == 'applause',
+      ),
+      isTrue,
+    );
+
     await tester.ensureVisible(find.text('Stream Diagnostics'));
     await tester.tap(find.text('Stream Diagnostics'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('STREAM TELEMETRY'), findsOneWidget);
     expect(find.text('MERGED V+A'), findsWidgets);
 
     // First BACK closes drawer.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Stage Controls'), findsNothing);
 
     // DPAD_CENTER reveals HUD.
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Pause'), findsOneWidget);
 
     // BACK hides HUD.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Pause'), findsNothing);
 
-    // Next BACK prompts double-press to exit.
+    // Next BACK returns to Search modal with cursor on the played video (no exit prompt).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchFirstResult'),
+    );
+
+    // Next BACK closes Search back to idle Home (no exit prompt).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+
+    // Next BACK on idle Home prompts double-press to exit.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(find.text('Press BACK again to exit'), findsOneWidget);
@@ -649,6 +689,7 @@ void main() {
       isMergedStream: true,
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.byType(LyricsOverlay), findsNothing);
     expect(find.text('Lyrics: OFF'), findsOneWidget);
@@ -657,7 +698,7 @@ void main() {
     // Toggle Lyrics ON independently from the bottom HUD row (Vocal Cut stays OFF).
     await tester.tap(find.text('Lyrics: OFF'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.byType(LyricsOverlay), findsOneWidget);
     expect(find.text('LYRICS'), findsOneWidget);
@@ -697,8 +738,10 @@ void main() {
     // Open Drawer Audio & Sync tab: toggle Vocal Cut ON + adjust volume, then turn Lyrics OFF.
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Synced lyrics loaded'), findsOneWidget);
 
     // Enable Vocal Cut (0%) and raise lead vocal volume to 20%.
@@ -728,6 +771,7 @@ void main() {
     await tester.ensureVisible(find.text('Lyrics Display: ON'));
     await tester.tap(find.text('Lyrics Display: ON'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.byType(LyricsOverlay), findsNothing);
     // Vocal Cut stays ON at 20%.
     expect(find.text('VOCALS 20%'), findsWidgets);
@@ -742,8 +786,10 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
 
     // A/V Sync Offset stepper (+25 ms).
     await tester.ensureVisible(find.text('+25 ms'));
@@ -819,9 +865,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Play Now'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     await tester.tap(find.text('Search'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.enterText(find.byType(TextField), 'Journey');
     await tester.tap(find.text('Search'));
     await tester.pump();
@@ -829,13 +877,15 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Add to Queue'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     // Open drawer -> Queue tab shows 1-stop card without inline Up/Down/Del buttons.
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Move Up'), findsNothing);
     expect(find.text('Remove from Queue'), findsNothing);
 
@@ -870,9 +920,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Play Now'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     await tester.tap(find.text('Search'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.enterText(find.byType(TextField), 'Journey');
     await tester.tap(find.text('Search'));
     await tester.pump();
@@ -880,10 +932,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Add to Queue'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 200));
     // Close search modal so playback stage & TransitionBanner are visible.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
 
     player.value = const KaraokePlaybackState(
       status: KaraokePlaybackStatus.playing,
@@ -1055,13 +1108,16 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Play Now'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Lyrics: OFF'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.ensureVisible(find.text('Word-synced lyrics loaded'));
     expect(find.text('Word-synced lyrics loaded'), findsOneWidget);
   });
@@ -1074,7 +1130,7 @@ void main() {
 
     // 1. Settings button right edge aligns with the hero card and overscan edge.
     final Finder settingsBtn = find.ancestor(
-      of: find.text('Settings'),
+      of: find.byIcon(Icons.settings_rounded),
       matching: find.byType(TvFocusButton),
     );
     final Rect settingsRect = tester.getRect(settingsBtn);
@@ -1387,6 +1443,8 @@ void main() {
     expect(find.text('Add to Queue'), findsNothing);
     expect(find.text('Play Next'), findsNothing);
     expect(find.textContaining('Loading '), findsNothing);
+    // Allow TvSearchModal's exit slide to finish so its TextField unmounts.
+    await tester.pump(const Duration(milliseconds: 250));
     expect(
       tester.widgetList(find.byType(FadeTransition)).length,
       lessThanOrEqualTo(baselineFadeTransitions),
@@ -1435,6 +1493,1443 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
     expect(find.byType(Opacity), findsNothing);
     expect(find.byType(AnimatedOpacity), findsNothing);
+  });
+
+  testWidgets(
+      'gates buffering spinner on Android until KaraokeVideoSurface finishes creation and resets on Idle',
+      (WidgetTester tester) async {
+    Completer<void> createCompleter = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(platformViewsChannel, (MethodCall call) async {
+      if (call.method == 'create') {
+        await createCompleter.future;
+      }
+      return null;
+    });
+
+    await pumpStage(tester);
+
+    Future<void> startBohemianFromSearch() async {
+      await tester.tap(find.text('Search YouTube'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Bohemian');
+      await tester.tap(find.text('Search'));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TvSearchModal),
+          matching: find.text('Bohemian Rhapsody (Karaoke)'),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Play Now'));
+      await tester.pump();
+    }
+
+    // First track: platform view create is still pending -> spinner must NOT mount.
+    await startBohemianFromSearch();
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.buffering,
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: 354000,
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // Complete platform view creation -> spinner now mounts cleanly.
+    createCompleter.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    // Return to Idle -> _videoSurfaceCreated resets.
+    await tester.tap(find.text('Stage'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Second track: hold create open again -> spinner waits again.
+    createCompleter = Completer<void>();
+    await startBohemianFromSearch();
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.buffering,
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: 354000,
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    createCompleter.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets(
+      'BACK from Search-launched non-first video restores Search query, results, and focus',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Play the 2nd Search result.
+    await tester.tap(find.text("Don't Stop Believin' (Karaoke)"));
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 10000,
+      durationMs: 251000,
+    );
+    await tester.pump();
+
+    // First BACK hides HUD; second BACK returns to Search with focus on 2nd result.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Pause'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      equals('Bohemian'),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(TvSearchModal),
+        matching: find.text('Bohemian Rhapsody (Karaoke)'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(TvSearchModal),
+        matching: find.text("Don't Stop Believin' (Karaoke)"),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchResult:1'),
+    );
+
+    // Ensure no blur/Opacity widgets were introduced on our Search cards/layout.
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(GridView),
+        matching: find.byType(AnimatedOpacity),
+      ),
+      findsNothing,
+    );
+
+    // BACK from Search goes to Home (no exit toast), then BACK on Home prompts exit.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Press BACK again to exit'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'BACK from Home-launched non-first Karaoke and Songs cards restores exact shelf focus',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 1. Play 2nd card in KARAOKE SUGGESTIONS.
+    await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
+    await tester.pump();
+    await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 12000,
+      durationMs: 222000,
+    );
+    await tester.pump();
+
+    // Hide HUD, then exit video -> focus returns to KARAOKE SUGGESTIONS:1 (not RECENT PLAYS or Header).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('KARAOKE SUGGESTIONS:1'),
+    );
+
+    // 2. Play 2nd card in SONGS.
+    await tester.ensureVisible(find.text('Shallow - Lady Gaga'));
+    await tester.pump();
+    await tester.tap(find.text('Shallow - Lady Gaga'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 8000,
+      durationMs: 216000,
+    );
+    await tester.pump();
+
+    // Hide HUD, then exit video -> focus returns to SONGS:1.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('SONGS:1'),
+    );
+
+    // Next BACK on idle Home shows exit prompt.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Press BACK again to exit'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'BACK from RECENT PLAYS video restores focus on that card in RECENT PLAYS',
+      (WidgetTester tester) async {
+    await testDb.saveSingerSongPref(
+      singerName: 'Alex',
+      videoId: 'rec-back-1',
+      title: 'Saved Recent Hit',
+      semitoneOffset: -1,
+      tempoMultiplier: 1.0,
+      vocalCutDefault: false,
+      lyricsDefault: false,
+      channelName: 'Classic Channel',
+      durationSec: 200,
+      thumbnailUrl: 'https://example.invalid/recback1.jpg',
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(stageControllerProvider.notifier).hydrateFromDatabase();
+
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.ensureVisible(find.text('Saved Recent Hit'));
+    await tester.pump();
+    await tester.tap(find.text('Saved Recent Hit'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 5000,
+      durationMs: 200000,
+    );
+    await tester.pump();
+
+    // Hide HUD, then exit video -> focus returns to IdleRecent0.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('IdleRecent0'),
+    );
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'queueing from HUD Search keeps Home origin, while Play Now updates origin to Search',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Start from Home (KARAOKE SUGGESTIONS:0).
+    await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 5000,
+      durationMs: 205000,
+    );
+    await tester.pump();
+
+    // Open Search from HUD, add a track to queue (do NOT play), close Search.
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.tap(find.text("Don't Stop Believin' (Karaoke)"));
+    await tester.pump();
+    await tester.tap(find.text('Add to Queue'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Hide HUD, then BACK exits back to Home with focus on Sweet Caroline (IdleKaraoke0).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('IdleKaraoke0'),
+    );
+
+    // Start again from Home, open Search from HUD, and Play Now a Search result.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.ensureVisible(find.text('Sweet Caroline (Karaoke)').first);
+    await tester.pump();
+    await tester.tap(find.text('Sweet Caroline (Karaoke)').first);
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 5000,
+      durationMs: 205000,
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    // Existing results are already preserved; pick the 2nd result and Play Now.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(TvSearchModal),
+        matching: find.text("Don't Stop Believin' (Karaoke)"),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.playing,
+      isPlaying: true,
+      positionMs: 5000,
+      durationMs: 251000,
+    );
+    await tester.pump();
+
+    // Hide HUD, then BACK returns to Search with focus on the new video (TvSearchResult:1).
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchResult:1'),
+    );
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'BACK on video error overlay returns directly to previous screen without exit prompt',
+      (WidgetTester tester) async {
+    fakeExtractor.resolveError = ArgumentError('No host specified in URI');
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Error when launched from Home -> first BACK returns to Home with focus on card.
+    await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      find.text('Could not load this song. Please try again.'),
+      findsOneWidget,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('KARAOKE SUGGESTIONS:1'),
+    );
+
+    // Error when launched from Search -> first BACK returns to Search with focus on card.
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text("Don't Stop Believin' (Karaoke)"));
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      find.text('Could not load this song. Please try again.'),
+      findsOneWidget,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchResult:1'),
+    );
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'mid-animation frames for modals, drawer, HUD, and dialogs use zero blur/Opacity and exclude focus immediately on exit',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    void assertHardwareSafe() {
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(Opacity), findsNothing);
+      expect(find.byType(AnimatedOpacity), findsNothing);
+    }
+
+    // 1. Open Settings -> mid-animation (70ms) -> close -> immediate ExcludeFocus & unmount after exit.
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    assertHardwareSafe();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    final ExcludeFocus settingsExitGuard = tester.widget<ExcludeFocus>(
+      find
+          .ancestor(
+            of: find.text('Appearance'),
+            matching: find.byType(ExcludeFocus),
+          )
+          .first,
+    );
+    expect(settingsExitGuard.excluding, isTrue);
+    await tester.pump(const Duration(milliseconds: 70));
+    assertHardwareSafe();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Appearance'), findsNothing);
+
+    // 2. Open Drawer -> mid-animation -> close -> immediate ExcludeFocus & unmount after exit.
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    assertHardwareSafe();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    final ExcludeFocus drawerExitGuard = tester.widget<ExcludeFocus>(
+      find
+          .ancestor(
+            of: find.text('Stage Controls'),
+            matching: find.byType(ExcludeFocus),
+          )
+          .first,
+    );
+    expect(drawerExitGuard.excluding, isTrue);
+    await tester.pump(const Duration(milliseconds: 70));
+    assertHardwareSafe();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Stage Controls'), findsNothing);
+
+    // 3. Open Search -> open Action Dialog -> mid-animation -> Cancel exits smoothly.
+    // Note: TextField's internal InputDecorator renders a built-in 20ms AnimatedOpacity
+    // for hint text, so verify our Search GridView and Dialog wrappers stay Opacity-free.
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(GridView),
+        matching: find.byType(AnimatedOpacity),
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('Bohemian Rhapsody (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(AnimatedOpacity),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(FadeTransition),
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.byType(Dialog), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets(
+      'LyricsOverlay and TransitionBanner glide via AnimatedPositioned when HUD toggles',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Stack(
+            children: <Widget>[
+              const LyricsOverlay(
+                lyrics: SyncedLyrics(
+                  trackName: 'Glide Song',
+                  artistName: 'Test',
+                  lines: <LyricLine>[
+                    LyricLine(timestampMs: 0, text: 'Gliding line'),
+                  ],
+                ),
+                isLoading: false,
+                positionMs: 0,
+                isPlaying: false,
+                tempo: 1.0,
+                hudVisible: true,
+              ),
+              TransitionBanner(
+                transition: const OutroTransition(
+                  remainingSeconds: 4,
+                  nextTrack: QueueItem(
+                    id: 'next-1',
+                    videoId: 'v-next',
+                    title: 'Next Song',
+                    channelName: 'Channel',
+                    durationSec: 200,
+                    thumbnailUrl: '',
+                    singerName: 'Alex',
+                    semitoneOffset: 0,
+                    tempoMultiplier: 1.0,
+                    vocalCut: false,
+                    vocalVolume: 1.0,
+                    lyricsEnabled: false,
+                  ),
+                ),
+                hudVisible: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(LyricsOverlay),
+        matching: find.byType(AnimatedPositioned),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(TransitionBanner),
+        matching: find.byType(AnimatedPositioned),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+  });
+
+  testWidgets(
+      'MediaQuery disableAnimations collapses modal and drawer transitions immediately',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          streamExtractorProvider.overrideWithValue(fakeExtractor),
+          lyricsRepositoryProvider
+              .overrideWithValue(_WidgetFakeLyricsRepository()),
+          appDatabaseProvider.overrideWithValue(testDb),
+          karaokePlayerControllerProvider.overrideWithValue(player),
+        ],
+        child: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(960, 540),
+            disableAnimations: true,
+          ),
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const StageScreen(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    expect(find.text('Appearance'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Appearance'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.pump();
+    expect(find.text('Stage Controls'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('Stage Controls'), findsNothing);
+  });
+
+  testWidgets(
+      'TvSearchModal swaps Search/Karaoke buttons, auto-edits only on entry, and clamps D-pad edges',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 1. Opening from Home's "Search YouTube" auto-focuses the TextField (keyboard).
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchTextField'),
+    );
+
+    // Search confirmation button sits to the left of the Karaoke toggle button.
+    final Rect searchBtnRect = tester.getRect(find.text('Search'));
+    final Rect karaokeBtnRect = tester.getRect(find.text('Karaoke: ON'));
+    expect(searchBtnRect.right, lessThanOrEqualTo(karaokeBtnRect.left));
+
+    // Zero blur/Opacity widgets introduced by TvSearchModal itself.
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+
+    // 2. Pressing Up while editing the search bar never wraps to suggestions.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchTextField'),
+    );
+
+    // Moving Right past empty input lands on Search button, and Left returns to hover bar (NOT TextField).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchSubmitBtn'),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchBar'),
+    );
+
+    // Pressing Up while hovering the search bar also clamps (does not wrap).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchBar'),
+    );
+
+    // Pressing OK/Select on hovered TvSearchBar enters TvSearchTextField edit mode.
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchTextField'),
+    );
+
+    // 3. Pressing Down enters suggestions; pressing Down from bottom row clamps (does not wrap to top).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchFirstSuggestion'),
+    );
+
+    // Step Down until focus stops changing (guaranteed bottom row of suggestions).
+    FocusNode? prevNode;
+    for (int i = 0; i < 6; i++) {
+      prevNode = FocusManager.instance.primaryFocus;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        isNot(anyOf(
+          'TvSearchBar',
+          'TvSearchTextField',
+          'TvSearchSubmitBtn',
+          'TvSearchKaraokeToggle',
+          'TvSearchCloseBtn',
+        )),
+      );
+      if (FocusManager.instance.primaryFocus == prevNode) {
+        break;
+      }
+    }
+    expect(FocusManager.instance.primaryFocus, equals(prevNode));
+
+    // Step Up until reaching the top bar -> must land on hover TvSearchBar / button, never TvSearchTextField.
+    for (int i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      final String? label = FocusManager.instance.primaryFocus?.debugLabel;
+      if (label == 'TvSearchBar' ||
+          label == 'TvSearchSubmitBtn' ||
+          label == 'TvSearchKaraokeToggle' ||
+          label == 'TvSearchCloseBtn') {
+        break;
+      }
+      expect(label, isNot(equals('TvSearchTextField')));
+    }
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      anyOf(
+        'TvSearchBar',
+        'TvSearchSubmitBtn',
+        'TvSearchKaraokeToggle',
+        'TvSearchCloseBtn',
+      ),
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot(equals('TvSearchTextField')),
+    );
+
+    // Close search, start a video from Home, open HUD Search -> auto-focuses TvSearchTextField.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      equals('TvSearchTextField'),
+    );
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'Android BACK KeyUp is handled and duplicate popRoute in Search never triggers exit prompt',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 1. Open Search -> KeyDown(goBack) + KeyUp(goBack) + duplicate popRoute.
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsOneWidget);
+
+    final bool downHandled = await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.goBack,
+      physicalKey: PhysicalKeyboardKey.escape,
+    );
+    expect(downHandled, isTrue);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    final bool upHandled = await tester.sendKeyUpEvent(
+      LogicalKeyboardKey.goBack,
+      physicalKey: PhysicalKeyboardKey.escape,
+    );
+    expect(upHandled, isTrue);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+
+    // 2. Reverse order: popRoute fires first, then KeyDown(goBack) + KeyUp(goBack).
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(TvSearchModal), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.sendKeyDownEvent(
+      LogicalKeyboardKey.goBack,
+      physicalKey: PhysicalKeyboardKey.escape,
+    );
+    await tester.pump();
+    await tester.sendKeyUpEvent(
+      LogicalKeyboardKey.goBack,
+      physicalKey: PhysicalKeyboardKey.escape,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.text('Press BACK again to exit'), findsNothing);
+
+    // 3. After dedup window elapses, standalone popRoute on idle Home prompts exit.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Press BACK again to exit'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  group('Minimize / Maximize player with docked lyrics', () {
+    Rect globalRectOf(WidgetTester tester, Finder finder) {
+      final RenderBox box = tester.renderObject<RenderBox>(finder);
+      return MatrixUtils.transformRect(
+        box.getTransformTo(null),
+        Offset.zero & box.size,
+      );
+    }
+
+    testWidgets(
+        'minimizing from Home turns lyrics ON, unmounts SurfaceView without stop, replaces logo with Maximize, and BACK maximizes',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Start Karaoke shelf video (defaults to Lyrics OFF).
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+      expect(find.text('Minimize'), findsOneWidget);
+      calls.clear();
+
+      // Minimize player.
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(KaraokeVideoSurface), findsNothing);
+      expect(
+        calls.where((MethodCall c) => c.method == 'stop'),
+        isEmpty,
+      );
+      expect(
+        calls.any(
+          (MethodCall c) =>
+              c.method == 'setLyricsActive' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == true,
+        ),
+        isTrue,
+      );
+
+      // Home logo/name replaced by Maximize button.
+      expect(find.text('StageCast TV'), findsNothing);
+      expect(find.text('Maximize'), findsOneWidget);
+
+      // Docked LyricsOverlay is shown at bottom at full-player font size (36sp / 24sp).
+      final Finder lyricsFinder = find.byType(LyricsOverlay);
+      expect(lyricsFinder, findsOneWidget);
+      expect(tester.widget<LyricsOverlay>(lyricsFinder).docked, isTrue);
+      final Text dockedActiveLine = tester.widget<Text>(
+        find.descendant(
+          of: lyricsFinder,
+          matching: find.text('Is this the real life?'),
+        ),
+      );
+      final Text dockedNextLine = tester.widget<Text>(
+        find.descendant(
+          of: lyricsFinder,
+          matching: find.text('Is this just fantasy?'),
+        ),
+      );
+      expect(dockedActiveLine.style?.fontSize, 36.0);
+      expect(dockedNextLine.style?.fontSize, 24.0);
+
+      final Rect lyricsRect = globalRectOf(tester, lyricsFinder);
+      final Rect navRect = globalRectOf(
+        tester,
+        find.byType(Navigator).last,
+      );
+      expect(navRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      calls.clear();
+
+      // BACK on minimized Home maximizes back to full-screen player and restores lyrics OFF.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+      expect(find.text('Minimize'), findsOneWidget);
+      expect(find.text('Press BACK again to exit'), findsNothing);
+      expect(find.text('Lyrics: OFF'), findsOneWidget);
+      expect(find.byType(LyricsOverlay), findsNothing);
+      expect(
+        calls.any(
+          (MethodCall c) =>
+              c.method == 'setLyricsActive' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == false,
+        ),
+        isTrue,
+      );
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'minimizing a song with lyrics already ON keeps lyrics ON after maximizing and matches full-player font sizes',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // SONGS shelf defaults to Lyrics ON.
+      await tester.ensureVisible(find.text('Blinding Lights - The Weeknd'));
+      await tester.pump();
+      await tester.tap(find.text('Blinding Lights - The Weeknd'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+      expect(find.text('Lyrics: ON'), findsOneWidget);
+
+      final Finder fullLyricsFinder = find.byType(LyricsOverlay);
+      expect(fullLyricsFinder, findsOneWidget);
+      final double? fullActiveSize = tester
+          .widget<Text>(
+            find.descendant(
+              of: fullLyricsFinder,
+              matching: find.text('Is this the real life?'),
+            ),
+          )
+          .style
+          ?.fontSize;
+      final double? fullNextSize = tester
+          .widget<Text>(
+            find.descendant(
+              of: fullLyricsFinder,
+              matching: find.text('Is this just fantasy?'),
+            ),
+          )
+          .style
+          ?.fontSize;
+
+      // Minimize -> docked lyrics should match full-player font sizes.
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final Finder dockedLyricsFinder = find.byType(LyricsOverlay);
+      expect(dockedLyricsFinder, findsOneWidget);
+      expect(tester.widget<LyricsOverlay>(dockedLyricsFinder).docked, isTrue);
+      final double? dockedActiveSize = tester
+          .widget<Text>(
+            find.descendant(
+              of: dockedLyricsFinder,
+              matching: find.text('Is this the real life?'),
+            ),
+          )
+          .style
+          ?.fontSize;
+      final double? dockedNextSize = tester
+          .widget<Text>(
+            find.descendant(
+              of: dockedLyricsFinder,
+              matching: find.text('Is this just fantasy?'),
+            ),
+          )
+          .style
+          ?.fontSize;
+      expect(dockedActiveSize, fullActiveSize);
+      expect(dockedNextSize, fullNextSize);
+
+      calls.clear();
+
+      // Maximize -> lyrics stay ON (no setLyricsActive(false) call).
+      await tester.tap(find.text('Maximize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+      expect(find.text('Lyrics: ON'), findsOneWidget);
+      expect(find.byType(LyricsOverlay), findsOneWidget);
+      expect(
+        calls.any(
+          (MethodCall c) =>
+              c.method == 'setLyricsActive' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == false,
+        ),
+        isFalse,
+      );
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'minimizing from Search returns to Search with Maximize button left of search bar and preserves query',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.text('Search YouTube'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await tester.enterText(find.byType(TextField), 'Bohemian');
+      await tester.tap(find.text('Search'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Start playback from Search result.
+      await tester.tap(find.text('Bohemian Rhapsody (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Play Now'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+
+      // Minimize -> returns directly to Search modal with Maximize button.
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(TvSearchModal), findsOneWidget);
+      expect(find.byType(KaraokeVideoSurface), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(TvSearchModal),
+          matching: find.text('Bohemian Rhapsody (Karaoke)'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Maximize'), findsWidgets);
+
+      final Finder searchMaximizeFinder = find.descendant(
+        of: find.byType(TvSearchModal),
+        matching: find.text('Maximize'),
+      );
+      expect(searchMaximizeFinder, findsOneWidget);
+      final Rect maximizeRect = globalRectOf(tester, searchMaximizeFinder);
+      final Rect searchFieldRect = globalRectOf(
+        tester,
+        find.descendant(
+          of: find.byType(TvSearchModal),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(maximizeRect.right, lessThan(searchFieldRect.left));
+
+      final Rect lyricsRect =
+          globalRectOf(tester, find.byType(LyricsOverlay));
+      final Rect searchRect =
+          globalRectOf(tester, find.byType(TvSearchModal));
+      expect(searchRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      // Tap Maximize -> remounts SurfaceView & hides Search.
+      await tester.tap(searchMaximizeFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(TvSearchModal), findsNothing);
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'Drawer, Settings, and TrackActionDialog stay strictly above docked lyrics with zero overflows',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final Rect lyricsRect =
+          globalRectOf(tester, find.byType(LyricsOverlay));
+
+      // 1. TrackActionDialog (from tapping a Home card while minimized) + barrier.
+      await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Dialog), findsOneWidget);
+      final Rect dialogRect = globalRectOf(tester, find.byType(Dialog));
+      expect(dialogRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      final Finder barrierFinder = find.descendant(
+        of: find.byType(Navigator).last,
+        matching: find.byType(ModalBarrier),
+      );
+      expect(barrierFinder, findsWidgets);
+      final Rect barrierRect = globalRectOf(tester, barrierFinder.last);
+      expect(barrierRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      // Add to Queue keeps minimized.
+      await tester.tap(find.text('Add to Queue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(KaraokeVideoSurface), findsNothing);
+      expect(find.text('Controls (1)'), findsOneWidget);
+
+      // 2. StageDrawer stays above lyrics dock and locks Lyrics Display ON.
+      await tester.tap(find.text('Controls (1)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.takeException(), isNull);
+      final Rect drawerRect = globalRectOf(tester, find.byType(StageDrawer));
+      expect(drawerRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      await tester.tap(find.text('Audio & Sync'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Lyrics Display: ON'), findsOneWidget);
+      expect(find.text('Kept on while player is minimized'), findsOneWidget);
+
+      // 3. SettingsModal stays above lyrics dock.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(StageDrawer),
+          matching: find.byIcon(Icons.settings_rounded),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(tester.takeException(), isNull);
+      final Rect settingsRect =
+          globalRectOf(tester, find.byType(SettingsModal));
+      expect(settingsRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      // BACK closes Settings, then Drawer, then remains minimized Home.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(SettingsModal), findsNothing);
+      expect(find.byType(KaraokeVideoSurface), findsNothing);
+
+      // 4. Play Now from minimized Home maximizes.
+      await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Play Now'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(KaraokeVideoSurface), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'auto-advance keeps minimized with lyrics ON and stopping exits minimized mode',
+        (WidgetTester tester) async {
+      await pumpStage(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Start Karaoke song (Lyrics OFF), minimize (turns Lyrics ON).
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Queue second Karaoke song (defaults to Lyrics OFF).
+      await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Add to Queue'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      calls.clear();
+
+      // Current track ends -> auto-advances to Mr. Brightside while minimized.
+      events.add(const <String, Object?>{
+        'status': 'ended',
+        'isPlaying': false,
+        'positionMs': 205000,
+        'durationMs': 205000,
+        'semitones': 0,
+        'pitchMultiplier': 1.0,
+        'tempo': 1.0,
+      });
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.byType(KaraokeVideoSurface), findsNothing);
+      expect(find.text('Maximize'), findsOneWidget);
+      final List<String> callLog = calls
+          .map((MethodCall c) => '${c.method}:${c.arguments}')
+          .toList();
+      expect(
+        calls.any(
+          (MethodCall c) =>
+              c.method == 'setLyricsActive' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == true,
+        ),
+        isTrue,
+        reason: 'Expected setLyricsActive(enabled: true), got: $callLog',
+      );
+
+      // Final track ends with empty queue -> auto-exits minimized mode to normal idle Home.
+      events.add(const <String, Object?>{
+        'status': 'ended',
+        'isPlaying': false,
+        'positionMs': 222000,
+        'durationMs': 222000,
+        'semitones': 0,
+        'pitchMultiplier': 1.0,
+        'tempo': 1.0,
+      });
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.text('Maximize'), findsNothing);
+      expect(find.text('StageCast TV'), findsOneWidget);
+      expect(find.byType(LyricsOverlay), findsNothing);
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'keeps setFrameworkHandlesBack true across mount/minimize/dialog pop and renders empty Queue tab without overflow',
+        (WidgetTester tester) async {
+      final List<bool> frameworkHandlesBackCalls = <bool>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform,
+              (MethodCall call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') {
+          frameworkHandlesBackCalls.add(call.arguments as bool);
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      const SyncedLyrics twoLineLyrics = SyncedLyrics(
+        trackName: 'Sweet Caroline',
+        artistName: 'Neil Diamond',
+        lines: <LyricLine>[
+          LyricLine(
+            timestampMs: 0,
+            text:
+                'Where it began, I cannot begin to knowing, but then I know it is growing strong across the room',
+          ),
+          LyricLine(
+            timestampMs: 4000,
+            text: 'Good times never seemed so good, so good, so good',
+          ),
+        ],
+      );
+
+      tester.view.physicalSize = const Size(960, 540);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            streamExtractorProvider.overrideWithValue(fakeExtractor),
+            lyricsRepositoryProvider.overrideWithValue(
+              const _FixedWordSyncedLyricsRepository(twoLineLyrics),
+            ),
+            appDatabaseProvider.overrideWithValue(testDb),
+            karaokePlayerControllerProvider.overrideWithValue(player),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const StageScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Root Navigator may emit false before StageScreen's PopScope registers
+      // during initial mount, but settled state must be true.
+      expect(frameworkHandlesBackCalls, isNotEmpty);
+      expect(frameworkHandlesBackCalls.last, isTrue);
+      frameworkHandlesBackCalls.clear();
+
+      // Start video and minimize.
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(frameworkHandlesBackCalls, isNot(contains(false)));
+
+      // Open and dismiss TrackActionDialog via BACK -> framework still handles back.
+      await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.tap(find.text('Mr. Brightside (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(Dialog), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byType(Dialog), findsNothing);
+      expect(frameworkHandlesBackCalls, isNot(contains(false)));
+
+      // Open StageDrawer while minimized with empty queue and 2-line wrapped docked lyric.
+      await tester.tap(find.text('Controls (0)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('Queue is empty.'), findsOneWidget);
+
+      final Rect lyricsRect =
+          globalRectOf(tester, find.byType(LyricsOverlay));
+      final Rect drawerRect = globalRectOf(tester, find.byType(StageDrawer));
+      expect(drawerRect.bottom, lessThanOrEqualTo(lyricsRect.top + 0.01));
+
+      await tester.pump(const Duration(seconds: 6));
+    });
   });
 }
 

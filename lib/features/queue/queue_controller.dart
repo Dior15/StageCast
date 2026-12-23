@@ -689,13 +689,18 @@ class StageController extends Notifier<StageState> {
     return setVocalVolume(currentEffective + delta);
   }
 
-  Future<void> setLyricsEnabled(bool enabled) async {
+  Future<void> setLyricsEnabled(
+    bool enabled, {
+    bool persistPref = true,
+  }) async {
     await _player.setLyricsActive(enabled);
     final QueueItem? current = state.currentTrack;
     if (current != null) {
       final QueueItem updated = current.copyWith(lyricsEnabled: enabled);
       state = state.copyWith(currentTrack: updated);
-      unawaited(_persistTrackPrefs(updated));
+      if (persistPref) {
+        unawaited(_persistTrackPrefs(updated));
+      }
 
       if (enabled && state.activeLyrics == null && !state.isLoadingLyrics) {
         unawaited(_fetchLyricsForTrack(updated, _loadGeneration));
@@ -1004,7 +1009,7 @@ class StageController extends Notifier<StageState> {
         tempo: track.tempoMultiplier,
         vocalCut: track.vocalCut,
         vocalVolume: track.vocalVolume,
-        lyricsActive: track.lyricsEnabled,
+        lyricsActive: state.currentTrack?.lyricsEnabled ?? track.lyricsEnabled,
         startPositionMs: startPositionMs,
       );
       if (generation != _loadGeneration) return;

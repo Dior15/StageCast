@@ -128,10 +128,14 @@ class StageController extends Notifier<StageState> {
       }
     }
 
-    state = state.copyWith(
-      playback: nextPlayback,
-      isRecoveringStream: shouldClearRecovery ? false : state.isRecoveringStream,
-    );
+    final bool structuralChange =
+        shouldClearRecovery || !state.playback.sameExceptPosition(nextPlayback);
+    if (structuralChange) {
+      state = state.copyWith(
+        playback: nextPlayback,
+        isRecoveringStream: shouldClearRecovery ? false : state.isRecoveringStream,
+      );
+    }
 
     // Cancel outro countdown if playback paused, queue emptied, or user sought < 80%.
     if (state.outroTransition != null) {
@@ -204,10 +208,10 @@ class StageController extends Notifier<StageState> {
 
     final int durationMs = event.durationMs > 0
         ? event.durationMs
-        : state.playback.durationMs;
+        : _player.value.durationMs;
     final int positionMs = event.positionMs > 0
         ? event.positionMs
-        : state.playback.positionMs;
+        : _player.value.positionMs;
     if (durationMs <= 0 ||
         positionMs < (durationMs * kOutroTriggerProgress).round()) {
       return;

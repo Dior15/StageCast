@@ -68,7 +68,10 @@ flutter:
 
   assets:
     - assets/web/remote.html
-    - assets/sfx/
+    - assets/sfx/airhorn.ogg
+    - assets/sfx/applause.ogg
+    - assets/sfx/cheer.ogg
+    - assets/sfx/drumroll.ogg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

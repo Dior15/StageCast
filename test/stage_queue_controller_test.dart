@@ -771,4 +771,57 @@ void main() {
     expect(state.queue.first.videoId, equals('queued-idle'));
     expect(state.queue.first.lyricsEnabled, isTrue);
   });
+
+  test(
+      'positionMs-only ticks suppress StageState emissions while still triggering 80% preload',
+      () async {
+    final StageController ctrl =
+        container.read(stageControllerProvider.notifier);
+
+    await ctrl.playNow(_track('cur', 'Current'), singerName: 'Alex');
+    await ctrl.enqueue(_track('nxt', 'Next'), singerName: 'Sam');
+
+    events.add(const <String, Object?>{
+      'status': 'playing',
+      'isPlaying': true,
+      'positionMs': 10000,
+      'durationMs': 100000,
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    int stageEmissions = 0;
+    final ProviderSubscription<StageState> sub = container.listen(
+      stageControllerProvider,
+      (_, _) => stageEmissions++,
+    );
+    addTearDown(sub.close);
+
+    // Emit multiple position-only ticks below 80%.
+    for (int ms = 10100; ms <= 10500; ms += 100) {
+      events.add(<String, Object?>{
+        'status': 'playing',
+        'isPlaying': true,
+        'positionMs': ms,
+        'durationMs': 100000,
+      });
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(stageEmissions, equals(0));
+    expect(player.value.positionMs, equals(10500));
+
+    // Crossing 80% still triggers next-track preloading even without emitting positionMs.
+    events.add(const <String, Object?>{
+      'status': 'playing',
+      'isPlaying': true,
+      'positionMs': 81000,
+      'durationMs': 100000,
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    expect(
+      container.read(stageControllerProvider).isNextTrackPreloaded,
+      isTrue,
+    );
+  });
 }

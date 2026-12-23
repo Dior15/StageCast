@@ -100,6 +100,27 @@ class KaraokePlaybackState {
 
   static const KaraokePlaybackState initial = KaraokePlaybackState();
 
+  /// Returns true when every field except [positionMs] matches [other].
+  /// Used to suppress full-screen Riverpod rebuilds on high-frequency position ticks.
+  bool sameExceptPosition(KaraokePlaybackState other) {
+    return status == other.status &&
+        isPlaying == other.isPlaying &&
+        durationMs == other.durationMs &&
+        semitones == other.semitones &&
+        pitchMultiplier == other.pitchMultiplier &&
+        tempo == other.tempo &&
+        videoWidth == other.videoWidth &&
+        videoHeight == other.videoHeight &&
+        isMergedStream == other.isMergedStream &&
+        vocalCutEnabled == other.vocalCutEnabled &&
+        vocalVolume == other.vocalVolume &&
+        lyricsActive == other.lyricsActive &&
+        avSyncOffsetMs == other.avSyncOffsetMs &&
+        errorMessage == other.errorMessage &&
+        errorCode == other.errorCode &&
+        isRecoverableError == other.isRecoverableError;
+  }
+
   /// Pitch ratio formula mandated by AGENTS.md: `2^(semitones / 12)`.
   static double pitchForSemitones(int semitones) {
     return math.pow(2.0, semitones / 12.0).toDouble();

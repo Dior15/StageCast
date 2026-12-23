@@ -1179,6 +1179,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
     final StageTheme theme = settings.theme;
     final StageState state = ref.watch(stageControllerProvider);
     final RemoteServerInfo serverInfo = ref.watch(remoteServerInfoProvider);
+    final KaraokePlayerController playerController =
+        ref.read(karaokePlayerControllerProvider);
 
     final bool isFullscreenPlayback = !state.isIdle && !_isMinimized;
     final bool showHomeStage = state.isIdle || _isMinimized;
@@ -1274,6 +1276,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                               lyrics: state.activeLyrics,
                               isLoading: state.isLoadingLyrics,
                               positionMs: state.playback.positionMs,
+                              playbackListenable: playerController,
                               isPlaying: state.playback.isPlaying,
                               tempo: state.playback.tempo,
                               avSyncOffsetMs: state.playback.avSyncOffsetMs,
@@ -1693,6 +1696,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                         lyrics: state.activeLyrics,
                         isLoading: state.isLoadingLyrics,
                         positionMs: state.playback.positionMs,
+                        playbackListenable: playerController,
                         isPlaying: state.playback.isPlaying,
                         tempo: state.playback.tempo,
                         avSyncOffsetMs: state.playback.avSyncOffsetMs,
@@ -2839,10 +2843,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
     final int durationMs = playback.durationMs > 0
         ? playback.durationMs
         : (track?.durationSec ?? 0) * 1000;
-    final double progress = durationMs > 0
-        ? (playback.positionMs / durationMs).clamp(0.0, 1.0)
-        : 0.0;
     final bool hasTempoShift = (playback.tempo - 1.0).abs() >= 0.005;
+    final KaraokePlayerController playerController =
+        ref.read(karaokePlayerControllerProvider);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 11),
@@ -2855,47 +2858,63 @@ class _StageScreenState extends ConsumerState<StageScreen>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // Progress track
-          Row(
-            children: <Widget>[
-              Text(
-                formatDurationMs(playback.positionMs),
-                style: TextStyle(
-                  color: theme.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 8,
-                    backgroundColor: theme.progressTrackColor,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      theme.focusAccent,
+          // Progress track listens directly to playerController so 5-10 Hz
+          // position ticks only repaint this row instead of StageScreen.
+          ValueListenableBuilder<KaraokePlaybackState>(
+            valueListenable: playerController,
+            builder: (
+              BuildContext context,
+              KaraokePlaybackState livePlayback,
+              Widget? _,
+            ) {
+              final int liveDurationMs = livePlayback.durationMs > 0
+                  ? livePlayback.durationMs
+                  : durationMs;
+              final double progress = liveDurationMs > 0
+                  ? (livePlayback.positionMs / liveDurationMs).clamp(0.0, 1.0)
+                  : 0.0;
+              return Row(
+                children: <Widget>[
+                  Text(
+                    formatDurationMs(livePlayback.positionMs),
+                    style: TextStyle(
+                      color: theme.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                formatDurationMs(durationMs),
-                style: TextStyle(
-                  color: theme.textMuted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
-            ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 8,
+                        backgroundColor: theme.progressTrackColor,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          theme.focusAccent,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    formatDurationMs(liveDurationMs),
+                    style: TextStyle(
+                      color: theme.textMuted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 11),
 

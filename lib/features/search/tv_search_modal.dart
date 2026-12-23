@@ -519,7 +519,15 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
 
     final StageTheme theme = StageTheme.of(context);
     final SearchState searchState = ref.watch(searchControllerProvider);
-    final StageState stageState = ref.watch(stageControllerProvider);
+    final ({String? currentVideoId, List<QueueItem> queue}) stageSelection =
+        ref.watch(
+      stageControllerProvider.select(
+        (StageState s) => (
+          currentVideoId: s.currentTrack?.videoId,
+          queue: s.queue,
+        ),
+      ),
+    );
 
     final Widget content = Padding(
       padding: EdgeInsets.fromLTRB(
@@ -768,7 +776,14 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
           const SizedBox(height: 12),
 
           // Results body
-          Expanded(child: _buildResultsBody(theme, searchState, stageState)),
+          Expanded(
+            child: _buildResultsBody(
+              theme,
+              searchState,
+              stageSelection.currentVideoId,
+              stageSelection.queue,
+            ),
+          ),
         ],
       ),
     );
@@ -784,7 +799,8 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
   Widget _buildResultsBody(
     StageTheme theme,
     SearchState searchState,
-    StageState stageState,
+    String? currentVideoId,
+    List<QueueItem> queue,
   ) {
     if (searchState.isLoading) {
       return Center(
@@ -983,8 +999,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       );
     }
 
-    final String? currentVideoId = stageState.currentTrack?.videoId;
-    final Set<String> queuedVideoIds = stageState.queue
+    final Set<String> queuedVideoIds = queue
         .map((QueueItem q) => q.videoId)
         .toSet();
     _syncExtraResultFocusNodes(searchState.results.length);

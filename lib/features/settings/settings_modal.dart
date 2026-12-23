@@ -1001,7 +1001,9 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
   }
 
   Widget _buildDataPane(StageTheme theme, AppSettings settings) {
-    final StageState stageState = ref.watch(stageControllerProvider);
+    final int queueLength = ref.watch(
+      stageControllerProvider.select((StageState s) => s.queue.length),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1010,9 +1012,9 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
           focusNode: _rightPaneFirstFocusNode,
           icon: Icons.delete_sweep_outlined,
           title: 'Clear Up Next Queue',
-          subtitle: '${stageState.queue.length} queued song${stageState.queue.length == 1 ? '' : 's'} currently saved.',
+          subtitle: '$queueLength queued song${queueLength == 1 ? '' : 's'} currently saved.',
           actionLabel: 'Clear',
-          onPressed: stageState.queue.isNotEmpty
+          onPressed: queueLength > 0
               ? () async {
                   final bool ok = await _confirmAction(
                     title: 'Clear Up Next Queue?',

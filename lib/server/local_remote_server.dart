@@ -85,10 +85,13 @@ final remoteServerInfoProvider =
 /// during provider creation so widget tests mounting [StageScreen] never bind
 /// a real socket; `StageCastApp` starts it explicitly on boot.
 final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
+  final KaraokePlayerController player =
+      ref.read(karaokePlayerControllerProvider);
   final LocalRemoteServer server = LocalRemoteServer(
     extractor: ref.read(streamExtractorProvider),
     stageController: ref.read(stageControllerProvider.notifier),
     readStageState: () => ref.read(stageControllerProvider),
+    readPositionMs: () => player.value.positionMs,
     onInfoChanged: (RemoteServerInfo info) {
       ref.read(remoteServerInfoProvider.notifier).update(info);
     },
@@ -101,6 +104,12 @@ final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
     },
   );
 
+  void onPlayerTick() {
+    server.broadcastState(ref.read(stageControllerProvider));
+  }
+
+  player.addListener(onPlayerTick);
+
   ref.listen<StageState>(
     stageControllerProvider,
     (StageState? prev, StageState next) {
@@ -109,6 +118,7 @@ final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
   );
 
   ref.onDispose(() {
+    player.removeListener(onPlayerTick);
     unawaited(server.stop());
   });
 
@@ -133,6 +143,7 @@ class LocalRemoteServer {
     required StreamExtractorRepository extractor,
     required StageController stageController,
     required StageState Function() readStageState,
+    int Function()? readPositionMs,
     void Function(RemoteServerInfo info)? onInfoChanged,
     int port = kRemoteServerPort,
     InternetAddress? bindAddress,
@@ -142,6 +153,7 @@ class LocalRemoteServer {
   })  : _extractor = extractor,
         _stageController = stageController,
         _readStageState = readStageState,
+        _readPositionMs = readPositionMs,
         _onInfoChanged = onInfoChanged,
         _port = port,
         _bindAddress = bindAddress,
@@ -154,6 +166,7 @@ class LocalRemoteServer {
   final StreamExtractorRepository _extractor;
   final StageController _stageController;
   final StageState Function() _readStageState;
+  final int Function()? _readPositionMs;
   final void Function(RemoteServerInfo info)? _onInfoChanged;
   int _port;
   final InternetAddress? _bindAddress;
@@ -165,6 +178,8 @@ class LocalRemoteServer {
   String _cachedHtml = _kFallbackRemoteHtml;
   final Set<WebSocketChannel> _clients = <WebSocketChannel>{};
   String? _lastBroadcastJson;
+  StageState? _lastBroadcastStageState;
+  int? _lastBroadcastPositionSec;
   bool _starting = false;
   int? _startingPort;
   int _lifecycleToken = 0;
@@ -332,6 +347,8 @@ class LocalRemoteServer {
     final List<WebSocketChannel> clients = List<WebSocketChannel>.from(_clients);
     _clients.clear();
     _lastBroadcastJson = null;
+    _lastBroadcastStageState = null;
+    _lastBroadcastPositionSec = null;
 
     for (final WebSocketChannel client in clients) {
       try {
@@ -438,9 +455,15 @@ class LocalRemoteServer {
     _updateClientCount();
 
     // Immediately sync the newly connected phone.
-    final String initialPayload =
-        jsonEncode(buildStateSyncPayload(_readStageState()));
+    final StageState initialState = _readStageState();
+    final int initialPosMs = _readPositionMs?.call() ?? initialState.playback.positionMs;
+    final int initialPosSec = initialPosMs > 0 ? initialPosMs ~/ 1000 : 0;
+    final String initialPayload = jsonEncode(
+      buildStateSyncPayload(initialState, positionMs: initialPosMs),
+    );
     _lastBroadcastJson = initialPayload;
+    _lastBroadcastStageState = initialState;
+    _lastBroadcastPositionSec = initialPosSec;
     _safeSend(socket, initialPayload);
 
     socket.stream.listen(
@@ -475,6 +498,8 @@ class LocalRemoteServer {
   void _updateClientCount() {
     if (_clients.isEmpty) {
       _lastBroadcastJson = null;
+      _lastBroadcastStageState = null;
+      _lastBroadcastPositionSec = null;
     }
     if (_httpServer != null) {
       _emitInfo(_currentInfo.copyWith(connectedClients: _clients.length));
@@ -490,10 +515,24 @@ class LocalRemoteServer {
   void broadcastState(StageState state) {
     if (_clients.isEmpty) {
       _lastBroadcastJson = null;
+      _lastBroadcastStageState = null;
+      _lastBroadcastPositionSec = null;
       return;
     }
 
-    final String encoded = jsonEncode(buildStateSyncPayload(state));
+    final int posMs = _readPositionMs?.call() ?? state.playback.positionMs;
+    final int posSec = posMs > 0 ? posMs ~/ 1000 : 0;
+    if (identical(state, _lastBroadcastStageState) &&
+        posSec == _lastBroadcastPositionSec) {
+      return;
+    }
+
+    _lastBroadcastStageState = state;
+    _lastBroadcastPositionSec = posSec;
+
+    final String encoded = jsonEncode(
+      buildStateSyncPayload(state, positionMs: posMs),
+    );
     if (encoded == _lastBroadcastJson) {
       return;
     }
@@ -505,10 +544,14 @@ class LocalRemoteServer {
   }
 
   /// Serializes [StageState] strictly per `docs/03_API_Contract.md` §3.2.
-  static Map<String, Object?> buildStateSyncPayload(StageState state) {
+  static Map<String, Object?> buildStateSyncPayload(
+    StageState state, {
+    int? positionMs,
+  }) {
     final String status = _mapWireStatus(state);
+    final int effectivePositionMs = positionMs ?? state.playback.positionMs;
     final int positionSec =
-        state.playback.positionMs > 0 ? state.playback.positionMs ~/ 1000 : 0;
+        effectivePositionMs > 0 ? effectivePositionMs ~/ 1000 : 0;
     final int durationSec = state.playback.durationMs > 0
         ? state.playback.durationMs ~/ 1000
         : (state.currentTrack?.durationSec ?? 0);

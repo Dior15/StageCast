@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/constants.dart';
@@ -9,6 +10,7 @@ import '../../core/stage_theme.dart';
 import '../../core/tv_motion.dart';
 import '../../core/tv_ui_scale_box.dart';
 import '../../data/lyrics/lrclib_client.dart';
+import '../../player/karaoke_player_controller.dart';
 import '../settings/app_settings.dart';
 
 /// Bottom-third `#B3000000` synced karaoke lyrics bar shown when Lyrics Display
@@ -24,6 +26,7 @@ class LyricsOverlay extends StatefulWidget {
     required this.isPlaying,
     required this.tempo,
     required this.hudVisible,
+    this.playbackListenable,
     this.avSyncOffsetMs = 0,
     this.textScale = 1.0,
     this.highlightMode = LyricsHighlightMode.sweep,
@@ -37,6 +40,10 @@ class LyricsOverlay extends StatefulWidget {
   final bool isPlaying;
   final double tempo;
   final bool hudVisible;
+
+  /// Optional live player listenable so high-frequency position ticks update
+  /// lyrics directly without rebuilding parent screens.
+  final ValueListenable<KaraokePlaybackState>? playbackListenable;
   final int avSyncOffsetMs;
   final double textScale;
   final LyricsHighlightMode highlightMode;
@@ -53,17 +60,29 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
 
   final Stopwatch _clock = Stopwatch();
   final ValueNotifier<int> _positionNotifier = ValueNotifier<int>(0);
+  final _KaraokeSweepLayoutCache _sweepLayoutCache = _KaraokeSweepLayoutCache();
   Timer? _syncTimer;
 
   int _basePositionMs = 0;
+  int _lastReportedPositionMs = 0;
   int _lastActiveLineIndex = -2;
   int _lastCountdownDots = -1;
   int _lastActiveWordIndex = -2;
 
+  SyncedLyrics? _cachedWordsLyrics;
+  int _cachedWordsLineIndex = -2;
+  List<LyricWord> _cachedWords = const <LyricWord>[];
+  String _cachedDisplayText = '';
+
+  int get _currentReportedPositionMs =>
+      widget.playbackListenable?.value.positionMs ?? widget.positionMs;
+
   @override
   void initState() {
     super.initState();
-    _syncAnchorFromWidget(forceSnap: true);
+    widget.playbackListenable?.addListener(_onPlaybackListenableChanged);
+    _lastReportedPositionMs = _currentReportedPositionMs;
+    _syncAnchorFromReported(_lastReportedPositionMs, forceSnap: true);
     _captureDiscreteState(_effectivePositionMs(_positionNotifier.value));
     _updateTimer();
   }
@@ -71,17 +90,72 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
   @override
   void didUpdateWidget(covariant LyricsOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.playbackListenable != widget.playbackListenable) {
+      oldWidget.playbackListenable?.removeListener(_onPlaybackListenableChanged);
+      widget.playbackListenable?.addListener(_onPlaybackListenableChanged);
+    }
+
+    if (oldWidget.lyrics != widget.lyrics) {
+      _cachedWordsLyrics = null;
+      _cachedWordsLineIndex = -2;
+      _cachedWords = const <LyricWord>[];
+      _cachedDisplayText = '';
+    }
+
     final bool structuralChange = oldWidget.isPlaying != widget.isPlaying ||
         oldWidget.tempo != widget.tempo ||
         oldWidget.lyrics != widget.lyrics ||
         oldWidget.avSyncOffsetMs != widget.avSyncOffsetMs ||
-        oldWidget.highlightMode != widget.highlightMode;
+        oldWidget.highlightMode != widget.highlightMode ||
+        oldWidget.playbackListenable != widget.playbackListenable;
 
-    if (structuralChange || oldWidget.positionMs != widget.positionMs) {
-      _syncAnchorFromWidget(forceSnap: structuralChange);
+    final int reportedMs = _currentReportedPositionMs;
+    if (structuralChange || reportedMs != _lastReportedPositionMs) {
+      _lastReportedPositionMs = reportedMs;
+      _syncAnchorFromReported(reportedMs, forceSnap: structuralChange);
       _captureDiscreteState(_effectivePositionMs(_positionNotifier.value));
       _updateTimer();
     }
+  }
+
+  void _onPlaybackListenableChanged() {
+    if (!mounted) return;
+    final int reportedMs = _currentReportedPositionMs;
+    if (reportedMs == _lastReportedPositionMs) return;
+    _lastReportedPositionMs = reportedMs;
+
+    final int prevLineIdx = _lastActiveLineIndex;
+    final int prevCountdownDots = _lastCountdownDots;
+    final int prevWordIdx = _lastActiveWordIndex;
+
+    _syncAnchorFromReported(reportedMs, forceSnap: false);
+    _captureDiscreteState(_effectivePositionMs(_positionNotifier.value));
+
+    if (_lastActiveLineIndex != prevLineIdx ||
+        _lastCountdownDots != prevCountdownDots ||
+        _lastActiveWordIndex != prevWordIdx) {
+      setState(() {});
+    }
+  }
+
+  ({List<LyricWord> words, String displayText}) _resolvedWordsAndText(
+    SyncedLyrics lyrics,
+    int activeIndex,
+    LyricLine activeLine,
+  ) {
+    if (identical(_cachedWordsLyrics, lyrics) &&
+        _cachedWordsLineIndex == activeIndex) {
+      return (words: _cachedWords, displayText: _cachedDisplayText);
+    }
+    final List<LyricWord> words = lyrics.resolvedWordsForLine(activeIndex);
+    final String joinedWords = words.map((LyricWord w) => w.text).join();
+    final String displayText =
+        joinedWords.trim().isNotEmpty ? joinedWords : activeLine.text;
+    _cachedWordsLyrics = lyrics;
+    _cachedWordsLineIndex = activeIndex;
+    _cachedWords = words;
+    _cachedDisplayText = displayText;
+    return (words: words, displayText: displayText);
   }
 
   int _effectivePositionMs(int rawPositionMs) {
@@ -89,8 +163,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     return shifted < 0 ? 0 : shifted;
   }
 
-  void _syncAnchorFromWidget({required bool forceSnap}) {
-    final int reportedMs = widget.positionMs < 0 ? 0 : widget.positionMs;
+  void _syncAnchorFromReported(int rawReportedMs, {required bool forceSnap}) {
+    final int reportedMs = rawReportedMs < 0 ? 0 : rawReportedMs;
     final int interpolatedMs = widget.isPlaying
         ? _basePositionMs + (_clock.elapsedMilliseconds * widget.tempo).round()
         : _positionNotifier.value;
@@ -136,8 +210,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
 
     if (activeLine != null &&
         widget.highlightMode == LyricsHighlightMode.word) {
-      final List<LyricWord> words = lyrics.resolvedWordsForLine(activeIdx);
-      _lastActiveWordIndex = _wordProgressIndex(words, effectiveMs);
+      final ({List<LyricWord> words, String displayText}) cached =
+          _resolvedWordsAndText(lyrics, activeIdx, activeLine);
+      _lastActiveWordIndex = _wordProgressIndex(cached.words, effectiveMs);
     } else {
       _lastActiveWordIndex = -2;
     }
@@ -200,7 +275,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         final int activeWordIdx = (activeLine != null &&
                 widget.highlightMode == LyricsHighlightMode.word)
             ? _wordProgressIndex(
-                lyrics.resolvedWordsForLine(activeIdx),
+                _resolvedWordsAndText(lyrics, activeIdx, activeLine).words,
                 effectiveMs,
               )
             : -2;
@@ -224,9 +299,11 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
 
   @override
   void dispose() {
+    widget.playbackListenable?.removeListener(_onPlaybackListenableChanged);
     _syncTimer?.cancel();
     _syncTimer = null;
     _clock.stop();
+    _sweepLayoutCache.dispose();
     _positionNotifier.dispose();
     super.dispose();
   }
@@ -250,7 +327,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           ),
         );
 
-    final List<LyricWord> words = lyrics.resolvedWordsForLine(activeIndex);
+    final ({List<LyricWord> words, String displayText}) cached =
+        _resolvedWordsAndText(lyrics, activeIndex, activeLine);
+    final List<LyricWord> words = cached.words;
     if (widget.highlightMode == LyricsHighlightMode.line || words.isEmpty) {
       return Text(
         activeLine.text,
@@ -284,9 +363,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     }
 
     // Smooth left-to-right karaoke sweep using cached TextPainters + clipRect.
-    final String joinedWords = words.map((LyricWord w) => w.text).join();
-    final String displayText =
-        joinedWords.trim().isNotEmpty ? joinedWords : activeLine.text;
+    final String displayText = cached.displayText;
 
     return SizedBox(
       width: double.infinity,
@@ -307,6 +384,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
             child: RepaintBoundary(
               child: CustomPaint(
                 painter: _KaraokeSweepPainter(
+                  layoutCache: _sweepLayoutCache,
                   text: displayText,
                   words: words,
                   baseStyle: activeStyle,
@@ -569,46 +647,57 @@ class _LineBand {
   final double bottom;
 }
 
-class _KaraokeSweepPainter extends CustomPainter {
-  _KaraokeSweepPainter({
-    required this.text,
-    required this.words,
-    required this.baseStyle,
-    required this.activeColor,
-    required this.unsungColor,
-    required this.textDirection,
-    required this.textScaler,
-    required this.avSyncOffsetMs,
-    required this.positionNotifier,
-  }) : super(repaint: positionNotifier);
+/// Persistent layout cache owned by [_LyricsOverlayState] so creating a new
+/// [_KaraokeSweepPainter] on HUD/state rebuilds never forces `TextPainter.layout`
+/// or leaks undisposed native paragraph objects.
+class _KaraokeSweepLayoutCache {
+  TextPainter? unsungPainter;
+  TextPainter? activePainter;
+  List<_LineBand> lineBands = const <_LineBand>[];
+  List<_WordLayoutBounds> wordBounds = const <_WordLayoutBounds>[];
 
-  final String text;
-  final List<LyricWord> words;
-  final TextStyle baseStyle;
-  final Color activeColor;
-  final Color unsungColor;
-  final TextDirection textDirection;
-  final TextScaler textScaler;
-  final int avSyncOffsetMs;
-  final ValueNotifier<int> positionNotifier;
+  String? _text;
+  List<LyricWord>? _words;
+  TextStyle? _baseStyle;
+  Color? _activeColor;
+  Color? _unsungColor;
+  TextDirection? _textDirection;
+  TextScaler? _textScaler;
+  double? _width;
 
-  TextPainter? _unsungPainter;
-  TextPainter? _activePainter;
-  List<_LineBand> _lineBands = const <_LineBand>[];
-  List<_WordLayoutBounds> _wordBounds = const <_WordLayoutBounds>[];
-  double? _cachedWidth;
-  double? _cachedHeight;
-
-  void _ensureLayout(Size size) {
-    if (_unsungPainter != null &&
-        _activePainter != null &&
-        _cachedWidth == size.width &&
-        _cachedHeight == size.height) {
+  void ensureLayout({
+    required Size size,
+    required String text,
+    required List<LyricWord> words,
+    required TextStyle baseStyle,
+    required Color activeColor,
+    required Color unsungColor,
+    required TextDirection textDirection,
+    required TextScaler textScaler,
+  }) {
+    if (unsungPainter != null &&
+        activePainter != null &&
+        _width == size.width &&
+        _text == text &&
+        identical(_words, words) &&
+        _baseStyle == baseStyle &&
+        _activeColor == activeColor &&
+        _unsungColor == unsungColor &&
+        _textDirection == textDirection &&
+        _textScaler == textScaler) {
       return;
     }
 
-    _cachedWidth = size.width;
-    _cachedHeight = size.height;
+    disposePainters();
+
+    _width = size.width;
+    _text = text;
+    _words = words;
+    _baseStyle = baseStyle;
+    _activeColor = activeColor;
+    _unsungColor = unsungColor;
+    _textDirection = textDirection;
+    _textScaler = textScaler;
 
     final TextPainter unsung = TextPainter(
       text: TextSpan(
@@ -665,27 +754,77 @@ class _KaraokeSweepPainter extends CustomPainter {
       bounds.add(_WordLayoutBounds(boxes: boxes, totalWidth: totalWidth));
     }
 
-    _unsungPainter = unsung;
-    _activePainter = active;
-    _lineBands = bands;
-    _wordBounds = bounds;
+    unsungPainter = unsung;
+    activePainter = active;
+    lineBands = bands;
+    wordBounds = bounds;
   }
 
+  void disposePainters() {
+    unsungPainter?.dispose();
+    activePainter?.dispose();
+    unsungPainter = null;
+    activePainter = null;
+    lineBands = const <_LineBand>[];
+    wordBounds = const <_WordLayoutBounds>[];
+  }
+
+  void dispose() {
+    disposePainters();
+    _text = null;
+    _words = null;
+    _baseStyle = null;
+    _activeColor = null;
+    _unsungColor = null;
+    _textDirection = null;
+    _textScaler = null;
+    _width = null;
+  }
+}
+
+class _KaraokeSweepPainter extends CustomPainter {
+  _KaraokeSweepPainter({
+    required this.layoutCache,
+    required this.text,
+    required this.words,
+    required this.baseStyle,
+    required this.activeColor,
+    required this.unsungColor,
+    required this.textDirection,
+    required this.textScaler,
+    required this.avSyncOffsetMs,
+    required this.positionNotifier,
+  }) : super(repaint: positionNotifier);
+
+  final _KaraokeSweepLayoutCache layoutCache;
+  final String text;
+  final List<LyricWord> words;
+  final TextStyle baseStyle;
+  final Color activeColor;
+  final Color unsungColor;
+  final TextDirection textDirection;
+  final TextScaler textScaler;
+  final int avSyncOffsetMs;
+  final ValueNotifier<int> positionNotifier;
+
   int _lineIndexForBox(TextBox box) {
+    final List<_LineBand> lineBands = layoutCache.lineBands;
     final double centerY = (box.top + box.bottom) * 0.5;
-    for (int i = 0; i < _lineBands.length; i++) {
-      if (centerY <= _lineBands[i].bottom) {
+    for (int i = 0; i < lineBands.length; i++) {
+      if (centerY <= lineBands[i].bottom) {
         return i;
       }
     }
-    return math.max(0, _lineBands.length - 1);
+    return math.max(0, lineBands.length - 1);
   }
 
   ({int lineIndex, double sweepX}) _computeSweepCursor(
     int effectiveMs,
     Size size,
   ) {
-    if (words.isEmpty || _lineBands.isEmpty) {
+    final List<_LineBand> lineBands = layoutCache.lineBands;
+    final List<_WordLayoutBounds> wordBounds = layoutCache.wordBounds;
+    if (words.isEmpty || lineBands.isEmpty) {
       return (lineIndex: 0, sweepX: 0.0);
     }
 
@@ -694,7 +833,7 @@ class _KaraokeSweepPainter extends CustomPainter {
     }
 
     if (effectiveMs >= words.last.endMs) {
-      return (lineIndex: _lineBands.length - 1, sweepX: size.width);
+      return (lineIndex: lineBands.length - 1, sweepX: size.width);
     }
 
     int targetIdx = -1;
@@ -720,7 +859,7 @@ class _KaraokeSweepPainter extends CustomPainter {
 
     // Walk backward if the targeted word has no visible layout boxes (e.g. ellipsis).
     for (int i = targetIdx; i >= 0; i--) {
-      final _WordLayoutBounds wb = _wordBounds[i];
+      final _WordLayoutBounds wb = wordBounds[i];
       if (wb.boxes.isEmpty) continue;
 
       final double fraction = i == targetIdx ? wordProgress : 1.0;
@@ -749,11 +888,21 @@ class _KaraokeSweepPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width <= 0 || size.height <= 0 || text.isEmpty) return;
-    _ensureLayout(size);
+    layoutCache.ensureLayout(
+      size: size,
+      text: text,
+      words: words,
+      baseStyle: baseStyle,
+      activeColor: activeColor,
+      unsungColor: unsungColor,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    );
 
-    final TextPainter unsung = _unsungPainter!;
-    final TextPainter active = _activePainter!;
-    if (_lineBands.isEmpty) {
+    final TextPainter unsung = layoutCache.unsungPainter!;
+    final TextPainter active = layoutCache.activePainter!;
+    final List<_LineBand> lineBands = layoutCache.lineBands;
+    if (lineBands.isEmpty) {
       unsung.paint(canvas, Offset.zero);
       return;
     }
@@ -771,8 +920,8 @@ class _KaraokeSweepPainter extends CustomPainter {
       canvas.translate(0.0, verticalOffset);
     }
 
-    for (int i = 0; i < _lineBands.length; i++) {
-      final _LineBand band = _lineBands[i];
+    for (int i = 0; i < lineBands.length; i++) {
+      final _LineBand band = lineBands[i];
       if (i < cursor.lineIndex) {
         canvas.save();
         canvas.clipRect(Rect.fromLTRB(0.0, band.top, size.width, band.bottom));
@@ -807,8 +956,9 @@ class _KaraokeSweepPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _KaraokeSweepPainter oldDelegate) {
-    return oldDelegate.text != text ||
-        oldDelegate.words != words ||
+    return !identical(oldDelegate.layoutCache, layoutCache) ||
+        oldDelegate.text != text ||
+        !identical(oldDelegate.words, words) ||
         oldDelegate.baseStyle != baseStyle ||
         oldDelegate.activeColor != activeColor ||
         oldDelegate.unsungColor != unsungColor ||

@@ -2931,6 +2931,76 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
   });
+
+  testWidgets(
+      'LyricsOverlay advances lines from playbackListenable without parent rebuild',
+      (WidgetTester tester) async {
+    final ValueNotifier<KaraokePlaybackState> livePlayback =
+        ValueNotifier<KaraokePlaybackState>(
+      const KaraokePlaybackState(
+        status: KaraokePlaybackStatus.playing,
+        isPlaying: true,
+        positionMs: 0,
+        durationMs: 10000,
+      ),
+    );
+    addTearDown(livePlayback.dispose);
+
+    const SyncedLyrics lyrics = SyncedLyrics(
+      trackName: 'Live Track',
+      artistName: 'Test Artist',
+      lines: <LyricLine>[
+        LyricLine(timestampMs: 0, endTimestampMs: 2000, text: 'Line one'),
+        LyricLine(timestampMs: 2000, endTimestampMs: 4000, text: 'Line two'),
+        LyricLine(timestampMs: 4000, endTimestampMs: 6000, text: 'Line three'),
+      ],
+    );
+
+    int parentBuilds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: Scaffold(
+          body: Builder(
+            builder: (BuildContext context) {
+              parentBuilds++;
+              return Stack(
+                children: <Widget>[
+                  LyricsOverlay(
+                    lyrics: lyrics,
+                    isLoading: false,
+                    positionMs: 0,
+                    playbackListenable: livePlayback,
+                    isPlaying: false,
+                    tempo: 1.0,
+                    hudVisible: false,
+                    highlightMode: LyricsHighlightMode.line,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(parentBuilds, equals(1));
+    expect(find.text('Line one'), findsOneWidget);
+    expect(find.text('Line two'), findsOneWidget);
+
+    // Advance within line one -> still no parent rebuild.
+    livePlayback.value = livePlayback.value.copyWith(positionMs: 1200);
+    await tester.pump();
+    expect(parentBuilds, equals(1));
+    expect(find.text('Line one'), findsOneWidget);
+
+    // Cross into line two -> LyricsOverlay updates itself, parent never rebuilds.
+    livePlayback.value = livePlayback.value.copyWith(positionMs: 2200);
+    await tester.pump();
+    expect(parentBuilds, equals(1));
+    expect(find.text('Line two'), findsOneWidget);
+    expect(find.text('Line three'), findsOneWidget);
+  });
 }
 
 class _FixedWordSyncedLyricsRepository implements LyricsRepository {

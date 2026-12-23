@@ -86,6 +86,14 @@ class KaraokeSurfaceView(
         shutterView.visibility = View.INVISIBLE
     }
 
+    fun setResizeMode(mode: String) {
+        aspectRatioLayout.resizeMode = if (mode == "fill") {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        } else {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
     fun attachPlayer(player: ExoPlayer) {
         player.setVideoSurfaceView(surfaceView)
         val size = player.videoSize

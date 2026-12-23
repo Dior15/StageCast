@@ -470,18 +470,26 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     final StageController stageController = ref.read(
       stageControllerProvider.notifier,
     );
+    final bool defaultLyricsOn =
+        !ref.read(searchControllerProvider).karaokeOnly;
 
     switch (action) {
       case TrackPickAction.playNow:
         widget.onTrackPlaybackStarted?.call(track);
         widget.onClose();
-        await stageController.playNow(track);
+        await stageController.playNow(
+          track,
+          defaultLyricsEnabled: defaultLyricsOn,
+        );
       case TrackPickAction.addToQueue:
         final bool wasIdle = ref.read(stageControllerProvider).isIdle;
         if (wasIdle) {
           widget.onTrackPlaybackStarted?.call(track);
         }
-        await stageController.enqueue(track);
+        await stageController.enqueue(
+          track,
+          defaultLyricsEnabled: defaultLyricsOn,
+        );
         if (wasIdle && mounted) {
           widget.onClose();
         }
@@ -490,7 +498,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
         if (wasIdle) {
           widget.onTrackPlaybackStarted?.call(track);
         }
-        await stageController.playNext(track);
+        await stageController.playNext(
+          track,
+          defaultLyricsEnabled: defaultLyricsOn,
+        );
         if (wasIdle && mounted) {
           widget.onClose();
         }

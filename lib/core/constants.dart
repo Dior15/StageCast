@@ -42,6 +42,10 @@ const double kMinVocalVolume = 0.0;
 const double kMaxVocalVolume = 1.0;
 const double kVocalVolumeStep = 0.10;
 const double kDefaultVocalCutVolume = 0.0;
+const double kMinDefaultVocalCutVolume = 0.0;
+const double kMaxDefaultVocalCutVolume = 0.50;
+const int kDefaultVocalBassKeepHz = 130;
+const int kDefaultSeekStepSeconds = 10;
 const double kMinVocalBandGamma = 1.0;
 const double kMaxVocalBandGamma = 1.8;
 const double kVocalBandGammaStep = 0.1;
@@ -49,6 +53,9 @@ const double kDefaultVocalBandGamma = 1.4;
 const int kMinAvSyncOffsetMs = -250;
 const int kMaxAvSyncOffsetMs = 250;
 const int kAvSyncOffsetStepMs = 25;
+const int kMinLyricsTimingOffsetMs = -2000;
+const int kMaxLyricsTimingOffsetMs = 2000;
+const int kLyricsTimingOffsetStepMs = 100;
 
 /// Smart outro, next-track preload, and CDN retry constants.
 const double kOutroTriggerProgress = 0.80;
@@ -125,6 +132,23 @@ String formatAvSyncOffset(int offsetMs) {
   if (offsetMs > 0) return '+$offsetMs ms';
   return '$offsetMs ms';
 }
+
+/// Formats a lyrics timing offset in milliseconds (e.g. `+200 ms`, `0 ms`, `-300 ms`).
+String formatLyricsTimingOffset(int offsetMs) {
+  if (offsetMs > 0) return '+$offsetMs ms';
+  return '$offsetMs ms';
+}
+
+/// Formats a soundboard SFX volume (`0.0`..`1.0`) for TV UI.
+String formatSoundboardVolume(double vol) {
+  final double clamped = vol.clamp(0.0, 1.0);
+  if (clamped <= 0.005) return 'Muted';
+  return '${(clamped * 100).round()}%';
+}
+
+/// Formats a maximum guest queue length (`0` = `Unlimited`).
+String formatMaxQueueLength(int maxLen) =>
+    maxLen <= 0 ? 'Unlimited' : '$maxLen songs';
 
 /// Formats a duration in seconds as `MM:SS` or `H:MM:SS`.
 String formatDurationSec(int seconds) {

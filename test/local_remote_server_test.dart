@@ -11,6 +11,7 @@ import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
+import 'package:stagecast/features/settings/settings_controller.dart';
 import 'package:stagecast/player/karaoke_player_controller.dart';
 import 'package:stagecast/server/local_remote_server.dart';
 import 'package:web_socket_channel/io.dart';
@@ -199,6 +200,7 @@ void main() {
       extractor: fakeExtractor,
       stageController: container.read(stageControllerProvider.notifier),
       readStageState: () => container.read(stageControllerProvider),
+      readSettings: () => container.read(appSettingsProvider),
       onInfoChanged: infoUpdates.add,
       port: 0,
       bindAddress: InternetAddress.loopbackIPv4,
@@ -689,6 +691,111 @@ void main() {
               (c.arguments as Map<Object?, Object?>)['sfxId'] == 'airhorn',
         ),
         isTrue,
+      );
+    } finally {
+      await iterator.cancel();
+      await ws.sink.close();
+    }
+  });
+
+  test(
+      'guest permission settings block playback, reorder, sfx, and cap queue length',
+      () async {
+    final SettingsController settingsCtrl =
+        container.read(appSettingsProvider.notifier);
+    await settingsCtrl.setAllowGuestPlaybackControls(false);
+    await settingsCtrl.setAllowGuestQueueReorder(false);
+    await settingsCtrl.setAllowGuestSfx(false);
+    await settingsCtrl.setMaxGuestQueueLength(10);
+
+    final int port = server.currentInfo.port;
+    final IOWebSocketChannel ws = IOWebSocketChannel.connect(
+      Uri.parse('ws://127.0.0.1:$port/ws'),
+    );
+    final StreamIterator<dynamic> iterator = StreamIterator<dynamic>(ws.stream);
+
+    try {
+      await nextStateSync(iterator);
+      final StageController ctrl =
+          container.read(stageControllerProvider.notifier);
+      await ctrl.playNow(
+        const YoutubeTrack(
+          videoId: 'p1',
+          title: 'Now Playing',
+          channelName: 'Ch 1',
+          durationSec: 180,
+          thumbnailUrl: 'https://example.invalid/1.jpg',
+        ),
+      );
+      await ctrl.enqueue(
+        const YoutubeTrack(
+          videoId: 'q1',
+          title: 'First Queued',
+          channelName: 'Ch 2',
+          durationSec: 180,
+          thumbnailUrl: 'https://example.invalid/2.jpg',
+        ),
+      );
+      await ctrl.enqueue(
+        const YoutubeTrack(
+          videoId: 'q2',
+          title: 'Second Queued',
+          channelName: 'Ch 3',
+          durationSec: 180,
+          thumbnailUrl: 'https://example.invalid/3.jpg',
+        ),
+      );
+      await waitForSync(
+        iterator,
+        (Map<String, Object?> p) => (p['queue'] as List<dynamic>).length == 2,
+      );
+      playerCalls.clear();
+
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAYER_ACTION',
+          'payload': <String, Object?>{'action': 'PLAY_PAUSE'},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAYER_ACTION',
+          'payload': <String, Object?>{'action': 'RESTART'},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAYER_ACTION',
+          'payload': <String, Object?>{'action': 'SEEK_REL', 'deltaSec': 10},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'PLAY_SFX',
+          'payload': <String, Object?>{'sfxId': 'cheer'},
+        }),
+      );
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'QUEUE_REORDER',
+          'payload': <String, Object?>{'fromIndex': 1, 'toIndex': 0},
+        }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(playerCalls.where((MethodCall c) => c.method == 'play'), isEmpty);
+      expect(playerCalls.where((MethodCall c) => c.method == 'seekTo'), isEmpty);
+      expect(
+        playerCalls.where((MethodCall c) => c.method == 'seekRelative'),
+        isEmpty,
+      );
+      expect(
+        playerCalls.where((MethodCall c) => c.method == 'playSfx'),
+        isEmpty,
+      );
+      expect(
+        container.read(stageControllerProvider).queue.first.title,
+        equals('First Queued'),
       );
     } finally {
       await iterator.cancel();

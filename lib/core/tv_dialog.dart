@@ -101,14 +101,21 @@ Future<T?> showTvDialog<T>({
   Color barrierColor = const Color(0xBD000000),
   bool barrierDismissible = true,
 }) {
-  final bool disable = MediaQuery.disableAnimationsOf(context);
   return Navigator.of(context).push<T>(
     _TvDialogRoute<T>(
       barrierDismissible: barrierDismissible,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       barrierColor: barrierColor,
-      enterDuration: disable ? Duration.zero : kTvMotionDialogOpen,
-      exitDuration: disable ? Duration.zero : kTvMotionFast,
+      enterDuration: tvMotionDuration(
+        context,
+        kTvMotionDialogOpen,
+        type: TvMotionScaleType.window,
+      ),
+      exitDuration: tvMotionDuration(
+        context,
+        kTvMotionFast,
+        type: TvMotionScaleType.window,
+      ),
       pageBuilder: (
         BuildContext dialogContext,
         Animation<double> animation,

@@ -556,4 +556,34 @@ class VocalRemoverAudioProcessorTest {
             abs(aboveMaxDb - gentleDb) < 0.05,
         )
     }
+
+    @Test
+    fun vocalBassKeepHz_adjustsBassPreservationCutoff() {
+        val frames = SAMPLE_RATE
+        // 150 Hz centered tone sits between 100 Hz (cut/transition) and 180 Hz (kept intact).
+        val bassTone = sine(150.0, 0.4f, frames)
+        val input = StereoSignal(bassTone, bassTone)
+        val start = 24_000
+        val end = frames - 1024
+        val inMidRms = monoSumRms(input, start, end)
+
+        fun runWithBassKeep(hz: Int): Double {
+            val proc = VocalRemoverAudioProcessor().apply {
+                configure(STEREO_PCM16_48K)
+                vocalCutEnabled = true
+                vocalVolume = 0.0f
+                vocalBassKeepHz = hz
+                flush()
+            }
+            val out = runProcessor(proc, input, chunkFrames = 512)
+            return dbDiff(monoSumRms(out, start, end), inMidRms)
+        }
+
+        val keep100Db = runWithBassKeep(100)
+        val keep180Db = runWithBassKeep(180)
+        assertTrue(
+            "Expected bassKeep=180 Hz ($keep180Db dB) to preserve 150 Hz significantly more than bassKeep=100 Hz ($keep100Db dB)",
+            keep180Db > keep100Db + 3.0,
+        )
+    }
 }

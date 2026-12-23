@@ -491,6 +491,19 @@ CREATE TABLE queue_items (
       }
     });
   }
+  /// Returns lightweight singer and saved song preference counts for Settings.
+  Future<({int singers, int songPrefs})> getLibraryStats() async {
+    final QueryRow singerRow =
+        await customSelect('SELECT COUNT(*) AS cnt FROM singers').getSingle();
+    final QueryRow prefRow =
+        await customSelect('SELECT COUNT(*) AS cnt FROM singer_song_prefs')
+            .getSingle();
+    return (
+      singers: singerRow.read<int>('cnt'),
+      songPrefs: prefRow.read<int>('cnt'),
+    );
+  }
+
   /// Deletes all saved singer profiles and per-song key/tempo preferences
   /// without modifying the database schema.
   Future<void> clearSingerHistory() async {

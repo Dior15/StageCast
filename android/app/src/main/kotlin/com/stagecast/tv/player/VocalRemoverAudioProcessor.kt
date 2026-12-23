@@ -48,8 +48,10 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
         private const val PCM16_MAX_SHORT = 32767f
         private const val EPS = 1e-10f
 
-        private const val BASS_KEEP_HZ = 130.0
-        private const val BASS_FULL_CUT_HZ = 220.0
+        const val MIN_BASS_KEEP_HZ = 80
+        const val MAX_BASS_KEEP_HZ = 220
+        const val DEFAULT_BASS_KEEP_HZ = 130
+        private const val BASS_TRANSITION_SPAN_HZ = 90.0
         private const val AIR_ROLL_START_HZ = 6500.0
         private const val AIR_ROLL_END_HZ = 10500.0
         private const val AIR_FLOOR_WEIGHT = 0.20
@@ -96,6 +98,12 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
 
     @Volatile
     var vocalBandGamma: Float = DEFAULT_VOCAL_BAND_GAMMA
+
+    @Volatile
+    var vocalBassKeepHz: Int = DEFAULT_BASS_KEEP_HZ
+
+    private var appliedBassKeepHz: Int = DEFAULT_BASS_KEEP_HZ
+    private var configuredSampleRate: Int = 0
 
     private val fft = Radix2Fft(FFT_SIZE)
     private val analysisWindow = FloatArray(FFT_SIZE)
@@ -172,22 +180,12 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
         }
 
         val sampleRate = inputAudioFormat.sampleRate
+        configuredSampleRate = sampleRate
         val binHz = sampleRate.toDouble() / FFT_SIZE
+        val targetBassKeepHz = vocalBassKeepHz.coerceIn(MIN_BASS_KEEP_HZ, MAX_BASS_KEEP_HZ)
+        rebuildFreqWeights(sampleRate, targetBassKeepHz)
         for (k in 0 until NUM_BINS) {
             val f = k * binHz
-            freqWeight[k] = when {
-                f <= BASS_KEEP_HZ -> 0.0f
-                f < BASS_FULL_CUT_HZ -> {
-                    val t = (f - BASS_KEEP_HZ) / (BASS_FULL_CUT_HZ - BASS_KEEP_HZ)
-                    (0.5 * (1.0 - cos(PI * t))).toFloat()
-                }
-                f <= AIR_ROLL_START_HZ -> 1.0f
-                f < AIR_ROLL_END_HZ -> {
-                    val t = (f - AIR_ROLL_START_HZ) / (AIR_ROLL_END_HZ - AIR_ROLL_START_HZ)
-                    (AIR_FLOOR_WEIGHT + (1.0 - AIR_FLOOR_WEIGHT) * 0.5 * (1.0 + cos(PI * t))).toFloat()
-                }
-                else -> AIR_FLOOR_WEIGHT.toFloat()
-            }
             isVocalGammaBin[k] = f in VOCAL_GAMMA_LOW_HZ..VOCAL_GAMMA_HIGH_HZ
         }
 
@@ -417,7 +415,36 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
         configured = false
     }
 
+    private fun rebuildFreqWeights(sampleRate: Int, bassKeepHz: Int) {
+        val clampedBass = bassKeepHz.coerceIn(MIN_BASS_KEEP_HZ, MAX_BASS_KEEP_HZ)
+        val bassKeep = clampedBass.toDouble()
+        val bassFullCut = bassKeep + BASS_TRANSITION_SPAN_HZ
+        val binHz = sampleRate.toDouble() / FFT_SIZE
+        for (k in 0 until NUM_BINS) {
+            val f = k * binHz
+            freqWeight[k] = when {
+                f <= bassKeep -> 0.0f
+                f < bassFullCut -> {
+                    val t = (f - bassKeep) / BASS_TRANSITION_SPAN_HZ
+                    (0.5 * (1.0 - cos(PI * t))).toFloat()
+                }
+                f <= AIR_ROLL_START_HZ -> 1.0f
+                f < AIR_ROLL_END_HZ -> {
+                    val t = (f - AIR_ROLL_START_HZ) / (AIR_ROLL_END_HZ - AIR_ROLL_START_HZ)
+                    (AIR_FLOOR_WEIGHT + (1.0 - AIR_FLOOR_WEIGHT) * 0.5 * (1.0 + cos(PI * t))).toFloat()
+                }
+                else -> AIR_FLOOR_WEIGHT.toFloat()
+            }
+        }
+        appliedBassKeepHz = clampedBass
+    }
+
     private fun processHop(targetCutDepth: Float, emitToReady: Boolean) {
+        val desiredBassKeep = vocalBassKeepHz.coerceIn(MIN_BASS_KEEP_HZ, MAX_BASS_KEEP_HZ)
+        if (desiredBassKeep != appliedBassKeepHz && configuredSampleRate > 0) {
+            rebuildFreqWeights(configuredSampleRate, desiredBassKeep)
+        }
+
         // 1. Shift sliding input frame and append the new hop.
         System.arraycopy(inRingL, HOP_SIZE, inRingL, 0, OLA_DELAY)
         System.arraycopy(inRingR, HOP_SIZE, inRingR, 0, OLA_DELAY)

@@ -263,8 +263,10 @@ void main() {
     await tester.pump();
     expect(find.byType(SettingsModal), findsOneWidget);
     expect(find.text('Appearance'), findsOneWidget);
-    expect(find.text('Phone Remote'), findsOneWidget);
+    expect(find.text('Lyrics'), findsOneWidget);
+    expect(find.text('Audio & DSP'), findsOneWidget);
     expect(find.text('Playback'), findsOneWidget);
+    expect(find.text('Phone Remote'), findsOneWidget);
     expect(find.text('Data & About'), findsOneWidget);
     assertNoBlurOrOpacity();
 
@@ -440,11 +442,11 @@ void main() {
     expect(spyServer.stopCalls, equals(1));
     expect(find.text('Remote: OFF'), findsOneWidget);
 
-    // Corner QR Badge shows OFF & disabled while server is off, keeping saved preference.
+    // Corner QR Badge (and 3 guest permission toggles) show disabled state while server is off.
     expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
     expect(
       find.text('Off while Phone Remote Web Server is disabled.'),
-      findsOneWidget,
+      findsNWidgets(4),
     );
     await tester.ensureVisible(find.text('Corner QR Badge'));
     await tester.tap(find.text('Corner QR Badge'));
@@ -552,6 +554,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
+    await tester.ensureVisible(find.text('Data & About'));
     await tester.tap(find.text('Data & About'));
     await tester.pump();
 
@@ -573,18 +576,22 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Reset').last);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
     expect(container.read(appSettingsProvider), equals(AppSettings.defaults));
 
     await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets(
-      'Appearance pane cycles Lyrics Highlight mode without overflow at 1.20x UI scale',
+      'Lyrics pane cycles Highlight, Background Contrast, Timing Offset, and Fallback without overflow at 1.20x UI scale',
       (WidgetTester tester) async {
     final ProviderContainer container = await pumpStage(tester);
     await container.read(appSettingsProvider.notifier).setUiScale(1.20);
 
     await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.tap(find.text('Lyrics'));
     await tester.pump();
     expect(tester.takeException(), isNull);
 
@@ -618,6 +625,28 @@ void main() {
       equals(LyricsHighlightMode.line),
     );
     expect(find.text('Line Only'), findsWidgets);
+
+    // Lyrics Timing Offset +100
+    final Finder offsetInc = find.descendant(
+      of: find.ancestor(
+        of: find.text('Offset'),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+        ),
+      ),
+      matching: find.text('+100'),
+    );
+    await tester.ensureVisible(offsetInc);
+    await tester.tap(offsetInc);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).lyricsTimingOffsetMs, equals(100));
+
+    // Toggle Countdown Dots OFF
+    await tester.ensureVisible(find.text('3-2-1 Countdown Dots'));
+    await tester.tap(find.text('3-2-1 Countdown Dots'));
+    await tester.pump();
+    expect(container.read(appSettingsProvider).showLyricsCountdown, isFalse);
+
     expect(tester.takeException(), isNull);
     assertNoBlurOrOpacity();
   });
@@ -640,9 +669,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
 
-      final Finder scrollFinder = find.descendant(
-        of: find.byType(SettingsModal),
-        matching: find.byType(SingleChildScrollView),
+      final Finder scrollFinder = find.byKey(
+        const ValueKey<SettingsCategory>(SettingsCategory.appearance),
       );
       final RenderBox scrollBox = tester.renderObject<RenderBox>(scrollFinder);
       final Rect viewportRect = MatrixUtils.transformRect(
@@ -689,9 +717,8 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 150));
 
-        final Finder remoteScroll = find.descendant(
-          of: find.byType(SettingsModal),
-          matching: find.byType(SingleChildScrollView),
+        final Finder remoteScroll = find.byKey(
+          const ValueKey<SettingsCategory>(SettingsCategory.remote),
         );
         final RenderBox remoteScrollBox =
             tester.renderObject<RenderBox>(remoteScroll);
@@ -901,12 +928,14 @@ void main() {
     // 2. Fixed-theme MaterialApp path (even when ancestor theme differs from StageTheme)
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     final ProviderContainer fixedContainer = await pumpStage(tester);
     await verifyThemeFocusFlow(fixedContainer);
   });
 
   testWidgets(
-      'Playback pane adjusts Vocal Cut Selectivity, sends native command, fits 1.20x scale, and resets',
+      'Audio & DSP pane adjusts Vocal Cut Selectivity, Bass Preservation, and Soundboard Volume, fits 1.20x scale, and resets',
       (WidgetTester tester) async {
     final List<MethodCall> calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -935,7 +964,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pump();
-    await tester.tap(find.text('Playback'));
+    await tester.tap(find.text('Audio & DSP'));
     await tester.pump();
 
     await tester.ensureVisible(find.text('Vocal Cut Selectivity'));
@@ -964,14 +993,8 @@ void main() {
     await tester.pump();
     expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.3));
     expect(find.text('1.3 Tight'), findsWidgets);
-    expect(
-      calls.last.method,
-      equals('setVocalBandGamma'),
-    );
-    expect(
-      calls.last.arguments,
-      equals(<String, Object?>{'gamma': 1.3}),
-    );
+    expect(calls.last.method, equals('setVocalBandGamma'));
+    expect(calls.last.arguments, equals(<String, Object?>{'gamma': 1.3}));
 
     await tester.tap(incBtn);
     await tester.tap(incBtn);
@@ -983,7 +1006,57 @@ void main() {
     expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.6));
     expect(find.text('1.6 Gentle'), findsWidgets);
 
-    // Reset All Settings restores 1.4 and sends setVocalBandGamma(1.4)
+    // Bass Preservation -> 180 Hz
+    final Finder bassInc = find.descendant(
+      of: find.ancestor(
+        of: find.text('Bass'),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+        ),
+      ),
+      matching: find.byIcon(Icons.chevron_right),
+    );
+    await tester.ensureVisible(bassInc);
+    await tester.tap(bassInc);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).vocalBassKeepHz, equals(180));
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVocalBassKeepHz' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['hz'] == 180,
+      ),
+      isTrue,
+    );
+
+    // Soundboard Volume -> 75%
+    final Finder sfxDec = find.descendant(
+      of: find.ancestor(
+        of: find.text('SFX'),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+        ),
+      ),
+      matching: find.byIcon(Icons.chevron_left),
+    );
+    await tester.ensureVisible(sfxDec);
+    await tester.tap(sfxDec);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).soundboardVolume, equals(0.75));
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setSoundboardVolume' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['volume'] == 0.75,
+      ),
+      isTrue,
+    );
+
+    // Reset All Settings restores defaults & syncs native player
+    calls.clear();
+    await tester.ensureVisible(find.text('Data & About'));
     await tester.tap(find.text('Data & About'));
     await tester.pump();
     await tester.ensureVisible(find.text('Reset All Settings to Defaults'));
@@ -991,8 +1064,12 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Reset').last);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
 
     expect(container.read(appSettingsProvider).vocalBandGamma, equals(1.4));
+    expect(container.read(appSettingsProvider).vocalBassKeepHz, equals(130));
+    expect(container.read(appSettingsProvider).soundboardVolume, equals(1.0));
     expect(
       calls.any(
         (MethodCall c) =>
@@ -1002,7 +1079,490 @@ void main() {
       ),
       isTrue,
     );
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVocalBassKeepHz' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['hz'] == 130,
+      ),
+      isTrue,
+    );
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setSoundboardVolume' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['volume'] == 1.0,
+      ),
+      isTrue,
+    );
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'Playback, Phone Remote, and Data & About new controls work cleanly at 1.0x',
+      (WidgetTester tester) async {
+    final List<MethodCall> calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+      calls.add(call);
+      return null;
+    });
+
+    final ProviderContainer container = await pumpStage(tester);
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+
+    // Playback tab: Max Video Quality, Video Aspect Mode, Quick Key Step
+    await tester.tap(find.text('Playback'));
+    await tester.pump();
+    expect(find.text('Max Video Quality'), findsOneWidget);
+    final Finder qualityDec = find.descendant(
+      of: find.ancestor(
+        of: find.text('Cap'),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+        ),
+      ),
+      matching: find.byIcon(Icons.chevron_left),
+    );
+    await tester.tap(qualityDec);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).maxVideoHeight, equals(720));
+
+    final Finder aspectInc = find.descendant(
+      of: find.ancestor(
+        of: find.text('Aspect'),
+        matching: find.byWidgetPredicate(
+          (Widget w) => w.runtimeType.toString() == 'TvStepperPill',
+        ),
+      ),
+      matching: find.byIcon(Icons.chevron_right),
+    );
+    await tester.ensureVisible(aspectInc);
+    await tester.tap(aspectInc);
+    await tester.pump();
+    expect(
+      container.read(appSettingsProvider).videoResizeMode,
+      equals(VideoResizeMode.fill),
+    );
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVideoResizeMode' &&
+            c.arguments is Map &&
+            (c.arguments as Map)['mode'] == 'fill',
+      ),
+      isTrue,
+    );
+
+    // Phone Remote tab: Guest permissions
+    await tester.tap(find.text('Phone Remote'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('Allow Guest Soundboard SFX'));
+    await tester.tap(find.text('Allow Guest Soundboard SFX'));
+    await tester.pump();
+    expect(container.read(appSettingsProvider).allowGuestSfx, isFalse);
+
+    // Data & About tab: Active Video Cap & Clear Cache
+    await tester.tap(find.text('Data & About'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump();
+    expect(find.text('<= 720p @ 30fps'), findsOneWidget);
+    await tester.tap(find.text('Clear Lyrics & Thumbnail Cache'));
+    await tester.pump();
+    expect(find.text('Cleared'), findsOneWidget);
+    assertNoBlurOrOpacity();
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets(
+      'Phone Remote Web Server toggles OFF and ON via D-pad OK after visiting stepper tabs',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+
+    // Navigate down through Appearance -> Lyrics -> Audio & DSP -> Playback -> Phone Remote
+    for (int i = 0; i < 4; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsCatRemote'));
+
+    // Briefly visit Lyrics & Playback right panes so their steppers attach and dispose
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstPlayback'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsCatPlayback'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstAudio'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstLyrics'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+
+    // Move back down to Phone Remote and enter right pane
+    for (int i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstRemote'));
+
+    // Press OK (select) to toggle Web Server OFF
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).remoteServerEnabled, isFalse);
+    expect(spyServer.stopCalls, equals(1));
+    expect(find.text('Remote: OFF'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstRemote'));
+
+    // Press OK (enter) to toggle Web Server back ON
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(container.read(appSettingsProvider).remoteServerEnabled, isTrue);
+    expect(spyServer.startCalls, equals(1));
+    expect(spyServer.lastStartPort, equals(8080));
+    expect(find.text('Remote: ON'), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus?.debugLabel,
+        equals('SettingsFirstRemote'));
+    assertNoBlurOrOpacity();
+  });
+
+  testWidgets(
+      'Appearance 2x2 theme grid keeps uniform card heights and navigates cleanly to/from every selected theme',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+
+    String? focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+
+    double cardHeightOf(String title) {
+      final Finder card = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(TvFocusCard),
+      );
+      return tester.getSize(card).height;
+    }
+
+    void expectUniformHeights() {
+      final double hMidnight = cardHeightOf('Midnight Lounge');
+      final double hGolden = cardHeightOf('Golden Stage');
+      final double hNeon = cardHeightOf('Neon Club');
+      final double hDaylight = cardHeightOf('Daylight Studio');
+      expect(hGolden, closeTo(hMidnight, 0.01));
+      expect(hNeon, closeTo(hMidnight, 0.01));
+      expect(hDaylight, closeTo(hMidnight, 0.01));
+    }
+
+    // Visit Playback right pane first and return to Appearance to verify no stale stepper handler.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstPlayback'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    for (int i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+    }
+    expect(focusedLabel(), equals('SettingsCatAppearance'));
+
+    // Enter theme grid
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(focusedLabel(), equals('SettingsThemeMidnight'));
+    expectUniformHeights();
+
+    // Select & test each theme by approaching from left/right/up/down
+    Future<void> selectAndVerifyGrid(
+      StageThemeId id,
+      String nodeLabel,
+    ) async {
+      await container.read(appSettingsProvider.notifier).setTheme(id);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expectUniformHeights();
+
+      // Test every edge transition around the 2x2 grid
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.tap(find.text('Appearance'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeMidnight'));
+
+      // Midnight -> right -> Golden -> left -> Midnight
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeGolden'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeMidnight'));
+
+      // Midnight -> down -> Neon -> right -> Daylight -> left -> Neon
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeNeon'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeDaylight'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeNeon'));
+
+      // Neon -> up -> Midnight -> right -> Golden -> down -> Daylight -> up -> Golden
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeMidnight'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeGolden'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeDaylight'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(focusedLabel(), equals('SettingsThemeGolden'));
+
+      // Verify selected theme node itself can be confirmed and kept focused
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      if (nodeLabel == 'SettingsThemeGolden') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      } else if (nodeLabel == 'SettingsThemeNeon') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      } else if (nodeLabel == 'SettingsThemeDaylight') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      }
+      await tester.pump();
+      expect(focusedLabel(), equals(nodeLabel));
+    }
+
+    await selectAndVerifyGrid(
+      StageThemeId.midnightLounge,
+      'SettingsThemeMidnight',
+    );
+    await selectAndVerifyGrid(
+      StageThemeId.goldenStage,
+      'SettingsThemeGolden',
+    );
+    await selectAndVerifyGrid(
+      StageThemeId.neonClub,
+      'SettingsThemeNeon',
+    );
+    await selectAndVerifyGrid(
+      StageThemeId.daylightStudio,
+      'SettingsThemeDaylight',
+    );
+    assertNoBlurOrOpacity();
+  });
+
+  testWidgets(
+      'submenu containment keeps LEFT/RIGHT inside right pane, UP exits only from top row, and BACK takes two steps',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    // Set a PIN so Lock Stage / Clear PIN row is rendered in Phone Remote.
+    container.read(stageControllerProvider.notifier).enableHostLockWithPin('1234');
+    container.read(stageControllerProvider.notifier).unlockHostWithPin('1234');
+
+    String? focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+
+    // 1. Appearance: LEFT on left-column theme stays put; RIGHT on right-column stays put;
+    // UP from BOTH top-row cards returns to Appearance category; BACK returns to menu then closes.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeMidnight'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeMidnight'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeGolden'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeGolden'));
+
+    // UP from Golden Stage (top-right) returns to Appearance side menu item
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsCatAppearance'));
+
+    // Re-enter, move down to Neon Club, LEFT stays in place, UP goes to Midnight (not menu), UP exits to menu
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeNeon'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeNeon'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsThemeMidnight'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsCatAppearance'));
+
+    // BACK from inside Appearance submenu returns to menu; Settings stays open
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(focusedLabel(), equals('SettingsCatAppearance'));
+
+    // 2. Lyrics: UP from first stepper returns to Lyrics menu item; BACK from inside returns to menu
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstLyrics'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsCatLyrics'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(
+      LogicalKeyboardKey.goBack,
+      physicalKey: PhysicalKeyboardKey.escape,
+    );
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(focusedLabel(), equals('SettingsCatLyrics'));
+
+    // 3. Phone Remote: LEFT on toggle stays put, Lock Stage <-> Clear PIN horizontal traversal works,
+    // and BACK from inside returns to menu
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // Audio
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // Playback
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // Phone Remote
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstRemote'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstRemote'));
+
+    // Scroll down to Lock Stage button inside Host PIN Lock card
+    final Finder lockStageBtn = find.text('Lock Stage');
+    await tester.ensureVisible(lockStageBtn);
+    await tester.pump();
+    final FocusNode lockNode = Focus.of(tester.element(lockStageBtn));
+    lockNode.requestFocus();
+    await tester.pump();
+    expect(lockNode.hasPrimaryFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    final FocusNode clearPinNode =
+        Focus.of(tester.element(find.text('Clear PIN')));
+    expect(clearPinNode.hasPrimaryFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(lockNode.hasPrimaryFocus, isTrue);
+
+    // LEFT from Lock Stage stays inside submenu (does not jump to side menu)
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(lockNode.hasPrimaryFocus, isTrue);
+
+    // BACK returns to Phone Remote category item
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(focusedLabel(), equals('SettingsCatRemote'));
+
+    // 4. Data & About: second enabled control uses LEFT containment, UP/BACK return to Data & About
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsCatData'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstData'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(focusedLabel(), equals('SettingsFirstData'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(focusedLabel(), isNot(equals('SettingsFirstData')));
+    expect(focusedLabel(), isNot(equals('SettingsCatData')));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(focusedLabel(), isNot(equals('SettingsCatData')));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(SettingsModal), findsOneWidget);
+    expect(focusedLabel(), equals('SettingsCatData'));
+
+    // Second BACK closes SettingsModal
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byType(SettingsModal), findsNothing);
+    assertNoBlurOrOpacity();
   });
 }

@@ -46,6 +46,10 @@ class SoundboardPlayer(
     }
 
     private val released = AtomicBoolean(false)
+
+    @Volatile
+    var volume: Float = 1.0f
+
     private val soundIds = ConcurrentHashMap<String, Int>()
     private val sampleIdToSfxId = ConcurrentHashMap<Int, String>()
     private val loadedSoundIds = ConcurrentHashMap.newKeySet<Int>()
@@ -190,8 +194,10 @@ class SoundboardPlayer(
     private fun maybePlayPending(sfxId: String, sampleId: Int) {
         val deadline = pendingPlayDeadlineMs.remove(sfxId) ?: return
         if (released.get()) return
+        val gain = volume.coerceIn(0f, 1f)
+        if (gain <= 0.001f) return
         if (SystemClock.elapsedRealtime() <= deadline) {
-            soundPool.play(sampleId, 1.0f, 1.0f, 1, 0, 1.0f)
+            soundPool.play(sampleId, gain, gain, 1, 0, 1.0f)
         }
     }
 
@@ -377,9 +383,12 @@ class SoundboardPlayer(
         val sfxId = rawSfxId.trim().lowercase()
         if (!SUPPORTED_SFX_IDS.contains(sfxId)) return false
 
+        val gain = volume.coerceIn(0f, 1f)
+        if (gain <= 0.001f) return true
+
         val sampleId = soundIds[sfxId]
         if (sampleId != null && loadedSoundIds.contains(sampleId)) {
-            val streamId = soundPool.play(sampleId, 1.0f, 1.0f, 1, 0, 1.0f)
+            val streamId = soundPool.play(sampleId, gain, gain, 1, 0, 1.0f)
             return streamId != 0
         }
 

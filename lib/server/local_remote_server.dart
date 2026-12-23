@@ -16,6 +16,8 @@ import '../core/constants.dart';
 import '../data/db/app_database.dart';
 import '../data/youtube/stream_extractor.dart';
 import '../features/queue/queue_controller.dart';
+import '../features/settings/app_settings.dart';
+import '../features/settings/settings_controller.dart';
 import '../player/karaoke_player_controller.dart';
 
 /// Live snapshot of the embedded LAN HTTP + WebSocket remote server.
@@ -91,6 +93,7 @@ final localRemoteServerProvider = Provider<LocalRemoteServer>((Ref ref) {
     extractor: ref.read(streamExtractorProvider),
     stageController: ref.read(stageControllerProvider.notifier),
     readStageState: () => ref.read(stageControllerProvider),
+    readSettings: () => ref.read(appSettingsProvider),
     readPositionMs: () => player.value.positionMs,
     onInfoChanged: (RemoteServerInfo info) {
       ref.read(remoteServerInfoProvider.notifier).update(info);
@@ -143,6 +146,7 @@ class LocalRemoteServer {
     required StreamExtractorRepository extractor,
     required StageController stageController,
     required StageState Function() readStageState,
+    AppSettings Function()? readSettings,
     int Function()? readPositionMs,
     void Function(RemoteServerInfo info)? onInfoChanged,
     int port = kRemoteServerPort,
@@ -153,6 +157,7 @@ class LocalRemoteServer {
   })  : _extractor = extractor,
         _stageController = stageController,
         _readStageState = readStageState,
+        _readSettings = readSettings ?? (() => AppSettings.defaults),
         _readPositionMs = readPositionMs,
         _onInfoChanged = onInfoChanged,
         _port = port,
@@ -166,6 +171,7 @@ class LocalRemoteServer {
   final StreamExtractorRepository _extractor;
   final StageController _stageController;
   final StageState Function() _readStageState;
+  final AppSettings Function() _readSettings;
   final int Function()? _readPositionMs;
   final void Function(RemoteServerInfo info)? _onInfoChanged;
   int _port;
@@ -667,6 +673,11 @@ class LocalRemoteServer {
   }
 
   void _handleQueueAdd(Map<String, Object?> payload) {
+    final int maxQueue = _readSettings().maxGuestQueueLength;
+    if (maxQueue > 0 && _readStageState().queue.length >= maxQueue) {
+      return;
+    }
+
     final String videoId = (payload['videoId'] as String?)?.trim() ?? '';
     final String title = (payload['title'] as String?)?.trim() ?? '';
     if (videoId.isEmpty || title.isEmpty) return;
@@ -695,6 +706,7 @@ class LocalRemoteServer {
   }
 
   void _handleQueueReorder(Map<String, Object?> payload) {
+    if (!_readSettings().allowGuestQueueReorder) return;
     final int? fromIndex = (payload['fromIndex'] as num?)?.toInt();
     final int? toIndex = (payload['toIndex'] as num?)?.toInt();
     if (fromIndex == null || toIndex == null) return;
@@ -739,24 +751,28 @@ class LocalRemoteServer {
   }
 
   void _handlePlayerAction(Map<String, Object?> payload) {
+    final AppSettings settings = _readSettings();
     final String action =
         (payload['action'] as String?)?.trim().toUpperCase() ?? '';
     switch (action) {
       case 'PLAY_PAUSE':
+        if (!settings.allowGuestPlaybackControls) return;
         unawaited(_stageController.togglePlayPause());
       case 'NEXT':
         if (_readStageState().hostLocked) return;
         unawaited(_stageController.skipToNext());
       case 'RESTART':
+        if (!settings.allowGuestPlaybackControls) return;
         unawaited(_stageController.restartCurrent());
       case 'SEEK_REL':
+        if (!settings.allowGuestPlaybackControls) return;
         final int deltaMs;
         if (payload['deltaMs'] is num) {
           deltaMs = (payload['deltaMs'] as num).round();
         } else if (payload['deltaSec'] is num) {
           deltaMs = ((payload['deltaSec'] as num).toDouble() * 1000).round();
         } else {
-          deltaMs = 10000;
+          deltaMs = settings.seekStepSeconds * 1000;
         }
         unawaited(_stageController.seekRelative(deltaMs));
       default:
@@ -765,6 +781,7 @@ class LocalRemoteServer {
   }
 
   void _handlePlaySfx(Map<String, Object?> payload) {
+    if (!_readSettings().allowGuestSfx) return;
     final String sfxId =
         (payload['sfxId'] as String?)?.trim().toLowerCase() ?? '';
     if (sfxId.isEmpty) return;

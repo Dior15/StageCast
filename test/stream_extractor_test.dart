@@ -459,6 +459,86 @@ void main() {
       expect(result.videoUrl, equals('https://cdn.example.com/720p30.mp4'));
       expect(result.audioUrl, equals('https://cdn.example.com/audio.m4a'));
     });
+
+    test('honors lower maxVideoHeight cap (720p/480p) and clamps above 1080p', () {
+      const List<VideoStreamCandidate> videos = <VideoStreamCandidate>[
+        VideoStreamCandidate(
+          url: 'https://cdn/2160p30.mp4',
+          width: 3840,
+          height: 2160,
+          fps: 30,
+          codec: 'avc1.640033',
+          bitrateBps: 18000000,
+          isMuxed: false,
+        ),
+        VideoStreamCandidate(
+          url: 'https://cdn/1080p30.mp4',
+          width: 1920,
+          height: 1080,
+          fps: 30,
+          codec: 'avc1.640028',
+          bitrateBps: 3500000,
+          isMuxed: false,
+        ),
+        VideoStreamCandidate(
+          url: 'https://cdn/720p30.mp4',
+          width: 1280,
+          height: 720,
+          fps: 30,
+          codec: 'avc1.4d401f',
+          bitrateBps: 2000000,
+          isMuxed: false,
+        ),
+        VideoStreamCandidate(
+          url: 'https://cdn/480p30.mp4',
+          width: 854,
+          height: 480,
+          fps: 30,
+          codec: 'avc1.4d401e',
+          bitrateBps: 1000000,
+          isMuxed: false,
+        ),
+      ];
+      const List<AudioStreamCandidate> audios = <AudioStreamCandidate>[
+        AudioStreamCandidate(
+          url: 'https://cdn/audio.m4a',
+          codec: 'mp4a.40.2',
+          bitrateBps: 128000,
+          isDefaultTrack: true,
+        ),
+      ];
+
+      expect(
+        selectDongleSafeStreams(
+          videoId: 'v-720',
+          videoOnlyStreams: videos,
+          audioOnlyStreams: audios,
+          maxVideoHeight: 720,
+          now: fixedNow,
+        ).videoHeight,
+        equals(720),
+      );
+      expect(
+        selectDongleSafeStreams(
+          videoId: 'v-480',
+          videoOnlyStreams: videos,
+          audioOnlyStreams: audios,
+          maxVideoHeight: 480,
+          now: fixedNow,
+        ).videoHeight,
+        equals(480),
+      );
+      expect(
+        selectDongleSafeStreams(
+          videoId: 'v-clamped',
+          videoOnlyStreams: videos,
+          audioOnlyStreams: audios,
+          maxVideoHeight: 2160,
+          now: fixedNow,
+        ).videoHeight,
+        equals(1080),
+      );
+    });
   });
 
   group('NewPipeStreamExtractor', () {

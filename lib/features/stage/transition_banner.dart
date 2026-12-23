@@ -29,7 +29,11 @@ class TransitionBanner extends StatelessWidget {
         'UP NEXT: ${next.singerName} — ${next.title} | Key: ${formatKeyShort(next.semitoneOffset)}';
 
     return AnimatedPositioned(
-      duration: tvMotionDuration(context, kTvMotionStandard),
+      duration: tvMotionDuration(
+        context,
+        kTvMotionStandard,
+        type: TvMotionScaleType.transition,
+      ),
       curve: kTvCurveEnter,
       top: hudVisible ? overscan.top + 69.0 : overscan.top,
       left: overscan.left,

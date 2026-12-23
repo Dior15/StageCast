@@ -19,7 +19,11 @@ import 'queue_models.dart';
 export 'queue_models.dart';
 
 final streamExtractorProvider = Provider<StreamExtractorRepository>(
-  (Ref ref) => const RetryingStreamExtractor(NewPipeStreamExtractor()),
+  (Ref ref) => RetryingStreamExtractor(
+    NewPipeStreamExtractor(
+      readMaxVideoHeight: () => ref.read(appSettingsProvider).maxVideoHeight,
+    ),
+  ),
 );
 
 final karaokePlayerControllerProvider = Provider<KaraokePlayerController>(
@@ -98,7 +102,13 @@ class StageController extends Notifier<StageState> {
   /// Applies persisted [AppSettings] values onto stage, player, and search state.
   Future<void> applySavedSettings(AppSettings settings) async {
     if (_disposed) return;
-    state = state.copyWith(showQrBadge: settings.showCornerQrBadge);
+    final String? savedPin = sanitizeHostPin(settings.hostPin);
+    state = state.copyWith(
+      showQrBadge: settings.showCornerQrBadge,
+      hostPin: savedPin,
+      clearHostPin: savedPin == null,
+      hostLocked: savedPin != null && settings.hostLocked,
+    );
     ref
         .read(searchControllerProvider.notifier)
         .setKaraokeOnly(settings.defaultKaraokeSearch);
@@ -119,6 +129,18 @@ class StageController extends Notifier<StageState> {
       } catch (e, st) {
         debugPrint('Failed to apply saved vocal band selectivity: $e\n$st');
       }
+    }
+    if (settings.vocalBassKeepHz != kDefaultVocalBassKeepHz) {
+      await setVocalBassKeepHz(settings.vocalBassKeepHz);
+    }
+    if ((settings.soundboardVolume - 1.0).abs() > 0.001) {
+      await setSoundboardVolume(settings.soundboardVolume);
+    }
+    if (settings.videoResizeMode != VideoResizeMode.fit) {
+      await setVideoResizeMode(settings.videoResizeMode);
+    }
+    if (settings.outroSilenceSensitivity != OutroSilenceSensitivity.balanced) {
+      await setSilenceMonitorConfig(settings.outroSilenceSensitivity);
     }
   }
 
@@ -231,10 +253,12 @@ class StageController extends Notifier<StageState> {
 
   void _startOutroCountdown(QueueItem nextTrack) {
     _outroTimer?.cancel();
+    final int countdownSeconds =
+        ref.read(appSettingsProvider).outroCountdownSeconds;
     state = state.copyWith(
       outroTransition: OutroTransition(
         nextTrack: nextTrack,
-        remainingSeconds: kOutroCountdownSeconds,
+        remainingSeconds: countdownSeconds,
       ),
     );
     _outroTimer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
@@ -611,6 +635,11 @@ class StageController extends Notifier<StageState> {
     _cancelOutroCountdown();
   }
 
+  /// Drops cached next-track preloaded stream (e.g., when video quality cap changes).
+  void invalidatePreloadedStream() {
+    _clearPreloadCache();
+  }
+
   /// Clears saved singers and key/tempo memory from SQLite and stage state.
   Future<void> clearSingerHistory() async {
     await ref.read(appDatabaseProvider).clearSingerHistory();
@@ -640,7 +669,7 @@ class StageController extends Notifier<StageState> {
         (current?.vocalVolume ?? state.playback.vocalVolume)
             .clamp(kMinVocalVolume, kMaxVocalVolume);
     if (enabled && targetVolume >= 0.995) {
-      targetVolume = kDefaultVocalCutVolume;
+      targetVolume = ref.read(appSettingsProvider).defaultVocalCutVolume;
     }
 
     if (enabled) {
@@ -759,11 +788,61 @@ class StageController extends Notifier<StageState> {
     }
   }
 
+  Future<void> setVocalBassKeepHz(int hz) async {
+    try {
+      await _player.setVocalBassKeepHz(hz);
+    } on MissingPluginException {
+      // Ignored in headless test environments.
+    } catch (e, st) {
+      debugPrint('Failed to apply vocal bass keep Hz: $e\n$st');
+    }
+  }
+
+  Future<void> setSoundboardVolume(double volume) async {
+    try {
+      await _player.setSoundboardVolume(volume);
+    } on MissingPluginException {
+      // Ignored in headless test environments.
+    } catch (e, st) {
+      debugPrint('Failed to apply soundboard volume: $e\n$st');
+    }
+  }
+
+  Future<void> setVideoResizeMode(VideoResizeMode mode) async {
+    try {
+      await _player.setVideoResizeMode(mode.key);
+    } on MissingPluginException {
+      // Ignored in headless test environments.
+    } catch (e, st) {
+      debugPrint('Failed to apply video resize mode: $e\n$st');
+    }
+  }
+
+  Future<void> setSilenceMonitorConfig(
+    OutroSilenceSensitivity sensitivity,
+  ) async {
+    try {
+      await _player.setSilenceMonitorConfig(
+        thresholdDbfs: sensitivity.thresholdDbfs,
+        requiredWindows: sensitivity.requiredWindows,
+      );
+    } on MissingPluginException {
+      // Ignored in headless test environments.
+    } catch (e, st) {
+      debugPrint('Failed to apply silence monitor config: $e\n$st');
+    }
+  }
+
   /// Sets a 4-digit Host PIN and locks queue deletion & skip from phone remotes.
   bool enableHostLockWithPin(String pin) {
     final String normalized = pin.trim();
     if (!_fourDigitPinPattern.hasMatch(normalized)) return false;
     state = state.copyWith(hostPin: normalized, hostLocked: true);
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .syncHostPinState(hostPin: normalized, hostLocked: true),
+    );
     return true;
   }
 
@@ -771,6 +850,11 @@ class StageController extends Notifier<StageState> {
   bool lockHost() {
     if (!state.hasHostPin) return false;
     state = state.copyWith(hostLocked: true);
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .syncHostPinState(hostPin: state.hostPin, hostLocked: true),
+    );
     return true;
   }
 
@@ -779,6 +863,11 @@ class StageController extends Notifier<StageState> {
     if (!state.hostLocked) return true;
     if (pin.trim() == state.hostPin) {
       state = state.copyWith(hostLocked: false);
+      unawaited(
+        ref
+            .read(appSettingsProvider.notifier)
+            .syncHostPinState(hostPin: state.hostPin, hostLocked: false),
+      );
       return true;
     }
     return false;
@@ -788,7 +877,19 @@ class StageController extends Notifier<StageState> {
   bool clearHostPin({String? pin}) {
     if (state.hostLocked && pin?.trim() != state.hostPin) return false;
     state = state.copyWith(hostLocked: false, clearHostPin: true);
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .syncHostPinState(hostPin: null, hostLocked: false),
+    );
     return true;
+  }
+
+  /// Force-clears Host PIN lock during factory settings reset.
+  void clearHostLockFromReset() {
+    if (state.hostLocked || state.hostPin != null) {
+      state = state.copyWith(hostLocked: false, clearHostPin: true);
+    }
   }
 
   String? triggerSfx(String sfxId) {
@@ -805,32 +906,40 @@ class StageController extends Notifier<StageState> {
     required String singerName,
     bool defaultLyricsEnabled = false,
   }) async {
+    final AppSettings settings = ref.read(appSettingsProvider);
     final String normalizedSinger =
         singerName.trim().isEmpty ? 'Host' : singerName.trim();
     int semitoneOffset = 0;
     double tempoMultiplier = 1.0;
     bool vocalCut = false;
-    double vocalVolume = kDefaultVocalCutVolume;
-    bool lyricsEnabled = defaultLyricsEnabled;
+    double vocalVolume = settings.defaultVocalCutVolume;
+    bool lyricsEnabled = switch (settings.defaultLyricsBehavior) {
+      DefaultLyricsBehavior.alwaysOn => true,
+      DefaultLyricsBehavior.alwaysOff => false,
+      DefaultLyricsBehavior.autoSongsOnly => defaultLyricsEnabled,
+    };
 
     try {
       final AppDatabase db = ref.read(appDatabaseProvider);
       await db.upsertSinger(normalizedSinger);
-      final SingerSongPref? pref =
-          await db.getSingerSongPref(normalizedSinger, track.videoId);
-      if (pref != null) {
-        semitoneOffset =
-            pref.semitoneOffset.clamp(kMinSemitones, kMaxSemitones);
-        tempoMultiplier =
-            ((pref.tempoMultiplier.clamp(kMinTempo, kMaxTempo)) * 100).round() /
-                100.0;
-        vocalCut = pref.vocalCutDefault;
-        vocalVolume =
-            ((pref.vocalVolumeDefault.clamp(kMinVocalVolume, kMaxVocalVolume)) *
-                        100)
-                    .round() /
-                100.0;
-        lyricsEnabled = pref.lyricsDefault;
+      if (settings.rememberSingerPrefs) {
+        final SingerSongPref? pref =
+            await db.getSingerSongPref(normalizedSinger, track.videoId);
+        if (pref != null) {
+          semitoneOffset =
+              pref.semitoneOffset.clamp(kMinSemitones, kMaxSemitones);
+          tempoMultiplier =
+              ((pref.tempoMultiplier.clamp(kMinTempo, kMaxTempo)) * 100)
+                      .round() /
+                  100.0;
+          vocalCut = pref.vocalCutDefault;
+          vocalVolume = ((pref.vocalVolumeDefault
+                          .clamp(kMinVocalVolume, kMaxVocalVolume)) *
+                      100)
+                  .round() /
+              100.0;
+          lyricsEnabled = pref.lyricsDefault;
+        }
       }
     } catch (e, st) {
       debugPrint('Singer recall skipped for "$normalizedSinger": $e\n$st');
@@ -913,8 +1022,12 @@ class StageController extends Notifier<StageState> {
       return;
     }
 
-    final List<SubtitleCandidate> subtitles =
-        state.resolvedStream?.subtitles ?? const <SubtitleCandidate>[];
+    final LyricsFallbackMode fallbackMode =
+        ref.read(appSettingsProvider).lyricsFallbackMode;
+    final List<SubtitleCandidate> subtitles = _filterSubtitlesForFallbackMode(
+      state.resolvedStream?.subtitles ?? const <SubtitleCandidate>[],
+      fallbackMode,
+    );
     if (subtitles.isNotEmpty) {
       await _fetchYouTubeCaptionsFallback(track, subtitles, generation);
       return;
@@ -924,6 +1037,20 @@ class StageController extends Notifier<StageState> {
       clearActiveLyrics: true,
       isLoadingLyrics: false,
     );
+  }
+
+  List<SubtitleCandidate> _filterSubtitlesForFallbackMode(
+    List<SubtitleCandidate> raw,
+    LyricsFallbackMode mode,
+  ) {
+    if (raw.isEmpty) return const <SubtitleCandidate>[];
+    return switch (mode) {
+      LyricsFallbackMode.lrclibOnly => const <SubtitleCandidate>[],
+      LyricsFallbackMode.lrclibAndManualCaptions => raw
+          .where((SubtitleCandidate s) => !s.isAutoGenerated)
+          .toList(growable: false),
+      LyricsFallbackMode.lrclibAndAllCaptions => raw,
+    };
   }
 
   Future<void> _fetchYouTubeCaptionsFallback(
@@ -1059,12 +1186,17 @@ class StageController extends Notifier<StageState> {
 
       // If LRCLIB already missed before stream resolution completed, fall back
       // to YouTube captions now that SubtitleCandidate URLs are available.
+      final List<SubtitleCandidate> fallbackSubtitles =
+          _filterSubtitlesForFallbackMode(
+        resolved.subtitles,
+        ref.read(appSettingsProvider).lyricsFallbackMode,
+      );
       if ((state.currentTrack?.lyricsEnabled ?? false) &&
           state.activeLyrics == null &&
           !state.isLoadingLyrics &&
-          resolved.subtitles.isNotEmpty) {
+          fallbackSubtitles.isNotEmpty) {
         unawaited(
-          _fetchYouTubeCaptionsFallback(track, resolved.subtitles, generation),
+          _fetchYouTubeCaptionsFallback(track, fallbackSubtitles, generation),
         );
       }
     } catch (e, st) {

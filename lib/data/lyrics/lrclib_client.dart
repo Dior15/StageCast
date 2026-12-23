@@ -297,6 +297,8 @@ class LrcLibClient implements LyricsRepository {
     );
   }
 
+  void clearCache() => _cache.clear();
+
   void dispose() {
     if (_ownsClient) {
       _client.close();

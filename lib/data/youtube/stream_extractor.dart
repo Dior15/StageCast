@@ -258,6 +258,7 @@ int _compareVideoCandidates(VideoStreamCandidate a, VideoStreamCandidate b) {
 /// Selects dongle-safe (`<= 1080p`, `<= 30fps`) streams preferring H.264/VP9
 /// video merged with the highest-bitrate default audio-only stream.
 /// Falls back to a compliant muxed stream if no adaptive pair is available.
+/// [maxVideoHeight] is clamped to `[144, kMaxVideoHeight]` so it never exceeds 1080p.
 @visibleForTesting
 ResolvedStream selectDongleSafeStreams({
   required String videoId,
@@ -265,9 +266,11 @@ ResolvedStream selectDongleSafeStreams({
   required List<AudioStreamCandidate> audioOnlyStreams,
   List<VideoStreamCandidate> muxedStreams = const <VideoStreamCandidate>[],
   List<SubtitleCandidate> subtitles = const <SubtitleCandidate>[],
+  int maxVideoHeight = kMaxVideoHeight,
   DateTime? now,
 }) {
   final DateTime extractedAt = now ?? DateTime.now();
+  final int effectiveMaxHeight = maxVideoHeight.clamp(144, kMaxVideoHeight);
   final List<SubtitleCandidate> validSubtitles = subtitles
       .where((SubtitleCandidate s) => hasValidStreamUrl(s.url))
       .toList(growable: false);
@@ -276,7 +279,7 @@ ResolvedStream selectDongleSafeStreams({
       .where(
         (VideoStreamCandidate s) =>
             s.height > 0 &&
-            s.height <= kMaxVideoHeight &&
+            s.height <= effectiveMaxHeight &&
             s.fps <= kMaxVideoFps &&
             hasValidStreamUrl(s.url),
       )
@@ -318,7 +321,7 @@ ResolvedStream selectDongleSafeStreams({
       .where(
         (VideoStreamCandidate s) =>
             s.height > 0 &&
-            s.height <= kMaxVideoHeight &&
+            s.height <= effectiveMaxHeight &&
             s.fps <= kMaxVideoFps &&
             hasValidStreamUrl(s.url),
       )
@@ -344,7 +347,7 @@ ResolvedStream selectDongleSafeStreams({
   }
 
   throw StreamExtractionException(
-    'No compatible (<= ${kMaxVideoHeight}p ${kMaxVideoFps}fps) stream is available for this video.',
+    'No compatible (<= ${effectiveMaxHeight}p ${kMaxVideoFps}fps) stream is available for this video.',
   );
 }
 
@@ -354,9 +357,12 @@ ResolvedStream selectDongleSafeStreams({
 class NewPipeStreamExtractor implements StreamExtractorRepository {
   const NewPipeStreamExtractor({
     MethodChannel methodChannel = const MethodChannel(kExtractorMethodChannel),
-  }) : _methodChannel = methodChannel;
+    int Function()? readMaxVideoHeight,
+  })  : _methodChannel = methodChannel,
+        _readMaxVideoHeight = readMaxVideoHeight;
 
   final MethodChannel _methodChannel;
+  final int Function()? _readMaxVideoHeight;
 
   @override
   Future<List<YoutubeTrack>> search(
@@ -499,6 +505,7 @@ class NewPipeStreamExtractor implements StreamExtractorRepository {
           isMuxed: true,
         ),
         subtitles: _parseSubtitleCandidates(payload['subtitles']),
+        maxVideoHeight: _readMaxVideoHeight?.call() ?? kMaxVideoHeight,
       );
     } on StreamExtractionException {
       rethrow;

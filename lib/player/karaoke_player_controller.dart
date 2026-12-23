@@ -401,6 +401,43 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     }
   }
 
+  Future<void> setVocalBassKeepHz(int hz) async {
+    final int clamped = hz.clamp(80, 220);
+    await _methodChannel.invokeMethod<void>(
+      'setVocalBassKeepHz',
+      <String, Object?>{'hz': clamped},
+    );
+  }
+
+  Future<void> setSoundboardVolume(double volume) async {
+    final double clamped = volume.clamp(0.0, 1.0);
+    await _methodChannel.invokeMethod<void>(
+      'setSoundboardVolume',
+      <String, Object?>{'volume': clamped},
+    );
+  }
+
+  Future<void> setVideoResizeMode(String mode) async {
+    final String normalized = mode.trim().toLowerCase() == 'fill' ? 'fill' : 'fit';
+    await _methodChannel.invokeMethod<void>(
+      'setVideoResizeMode',
+      <String, Object?>{'mode': normalized},
+    );
+  }
+
+  Future<void> setSilenceMonitorConfig({
+    required double thresholdDbfs,
+    required int requiredWindows,
+  }) async {
+    await _methodChannel.invokeMethod<void>(
+      'setSilenceMonitorConfig',
+      <String, Object?>{
+        'thresholdDbfs': thresholdDbfs.clamp(-65.0, -25.0),
+        'requiredWindows': requiredWindows.clamp(4, 40),
+      },
+    );
+  }
+
   Future<void> setLyricsActive(bool enabled) async {
     await _methodChannel.invokeMethod<void>(
       'setLyricsActive',

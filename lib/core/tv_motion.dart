@@ -16,10 +16,134 @@ const Duration kTvMotionVideoVeil = Duration(milliseconds: 220);
 const Curve kTvCurveEnter = Curves.easeOutCubic;
 const Curve kTvCurveExit = Curves.easeInCubic;
 
-/// Resolves [duration] to [Duration.zero] when Android TV "Remove animations"
-/// is enabled.
-Duration tvMotionDuration(BuildContext context, Duration duration) {
-  return MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
+/// Category of Android Developer Options animation scale to apply.
+enum TvMotionScaleType { window, transition, animator }
+
+/// Immutable snapshot of Android's three Developer Options animation scales.
+///
+/// When [fromSystem] is `true`, values reflect the OS `Settings.Global` floats
+/// directly (so `transition: 0x` does not accidentally disable `window` or
+/// `animator` durations even though Flutter's Android engine flips
+/// `MediaQuery.disableAnimations` to `true` when transition scale is `0`).
+@immutable
+class TvMotionScales {
+  const TvMotionScales({
+    this.window = 1.0,
+    this.transition = 1.0,
+    this.animator = 1.0,
+    this.fromSystem = false,
+  });
+
+  static const TvMotionScales normal = TvMotionScales();
+  static const TvMotionScales disabled = TvMotionScales(
+    window: 0.0,
+    transition: 0.0,
+    animator: 0.0,
+    fromSystem: true,
+  );
+
+  final double window;
+  final double transition;
+  final double animator;
+  final bool fromSystem;
+
+  double scaleFor(TvMotionScaleType type) {
+    switch (type) {
+      case TvMotionScaleType.window:
+        return window;
+      case TvMotionScaleType.transition:
+        return transition;
+      case TvMotionScaleType.animator:
+        return animator;
+    }
+  }
+
+  /// Resolves [base] duration according to the scale for [type].
+  Duration resolve(Duration base, TvMotionScaleType type) {
+    if (base == Duration.zero) return Duration.zero;
+    final double scale = scaleFor(type);
+    if (!scale.isFinite || scale <= 0.0) return Duration.zero;
+    if (scale == 1.0) return base;
+    final int micros = (base.inMicroseconds * scale).round();
+    if (micros <= 0) return Duration.zero;
+    return Duration(microseconds: micros);
+  }
+
+  static String _fmt(double value) {
+    if (!value.isFinite) return '1x';
+    if (value <= 0.0) return 'Off';
+    if (value == value.roundToDouble()) {
+      return '${value.toInt()}x';
+    }
+    final String fixed = value.toStringAsFixed(2);
+    final String trimmed = fixed.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    return '${trimmed}x';
+  }
+
+  /// Compact human-readable readout for Settings diagnostics.
+  String formatSummary() {
+    if (window <= 0.0 && transition <= 0.0 && animator <= 0.0) {
+      return 'Disabled';
+    }
+    return 'W ${_fmt(window)} · T ${_fmt(transition)} · A ${_fmt(animator)}';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is TvMotionScales &&
+        other.window == window &&
+        other.transition == transition &&
+        other.animator == animator &&
+        other.fromSystem == fromSystem;
+  }
+
+  @override
+  int get hashCode => Object.hash(window, transition, animator, fromSystem);
+}
+
+/// Propagates [TvMotionScales] down the widget tree so all StageCast motion
+/// primitives, dialogs, and scroll animations honor Android Developer Options.
+class TvMotionScope extends InheritedWidget {
+  const TvMotionScope({
+    super.key,
+    required this.scales,
+    required super.child,
+  });
+
+  final TvMotionScales scales;
+
+  static TvMotionScales? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<TvMotionScope>()?.scales;
+  }
+
+  static TvMotionScales of(BuildContext context) {
+    return maybeOf(context) ?? TvMotionScales.normal;
+  }
+
+  @override
+  bool updateShouldNotify(TvMotionScope oldWidget) {
+    return oldWidget.scales != scales;
+  }
+}
+
+/// Resolves [duration] using the nearest [TvMotionScope] scale for [type] and
+/// falls back to [MediaQuery.disableAnimationsOf] when no system scope is
+/// active.
+Duration tvMotionDuration(
+  BuildContext context,
+  Duration duration, {
+  TvMotionScaleType type = TvMotionScaleType.animator,
+}) {
+  final TvMotionScales? scopeScales = TvMotionScope.maybeOf(context);
+  final bool mediaDisabled = MediaQuery.disableAnimationsOf(context);
+  if (scopeScales != null) {
+    if (!scopeScales.fromSystem && mediaDisabled) {
+      return Duration.zero;
+    }
+    return scopeScales.resolve(duration, type);
+  }
+  return mediaDisabled ? Duration.zero : duration;
 }
 
 /// Reusable enter/exit presence wrapper backed by a single
@@ -42,6 +166,7 @@ class TvAnimatedPresence extends StatefulWidget {
     this.enterCurve = kTvCurveEnter,
     this.exitCurve = kTvCurveExit,
     this.animateOnMount = true,
+    this.scaleType = TvMotionScaleType.transition,
   });
 
   final bool visible;
@@ -51,6 +176,7 @@ class TvAnimatedPresence extends StatefulWidget {
   final Curve enterCurve;
   final Curve exitCurve;
   final bool animateOnMount;
+  final TvMotionScaleType scaleType;
   final Widget Function(
     BuildContext context,
     Animation<double> animation,
@@ -91,14 +217,23 @@ class _TvAnimatedPresenceState extends State<TvAnimatedPresence>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool disable = MediaQuery.disableAnimationsOf(context);
-    _controller.duration = disable ? Duration.zero : widget.enterDuration;
-    _controller.reverseDuration = disable ? Duration.zero : widget.exitDuration;
+    final Duration enter = tvMotionDuration(
+      context,
+      widget.enterDuration,
+      type: widget.scaleType,
+    );
+    final Duration exit = tvMotionDuration(
+      context,
+      widget.exitDuration,
+      type: widget.scaleType,
+    );
+    _controller.duration = enter;
+    _controller.reverseDuration = exit;
 
     if (!_didInitialize) {
       _didInitialize = true;
       if (widget.visible && _cachedChild != null) {
-        if (disable || !widget.animateOnMount) {
+        if (enter == Duration.zero || !widget.animateOnMount) {
           _controller.value = 1.0;
         } else {
           _controller.forward();
@@ -120,9 +255,18 @@ class _TvAnimatedPresenceState extends State<TvAnimatedPresence>
       );
     }
 
-    final bool disable = MediaQuery.disableAnimationsOf(context);
-    _controller.duration = disable ? Duration.zero : widget.enterDuration;
-    _controller.reverseDuration = disable ? Duration.zero : widget.exitDuration;
+    final Duration enter = tvMotionDuration(
+      context,
+      widget.enterDuration,
+      type: widget.scaleType,
+    );
+    final Duration exit = tvMotionDuration(
+      context,
+      widget.exitDuration,
+      type: widget.scaleType,
+    );
+    _controller.duration = enter;
+    _controller.reverseDuration = exit;
 
     final bool shouldShow = widget.visible && widget.child != null;
     final bool wasShowing = oldWidget.visible && oldWidget.child != null;
@@ -132,14 +276,14 @@ class _TvAnimatedPresenceState extends State<TvAnimatedPresence>
       if (!wasShowing ||
           _controller.status == AnimationStatus.reverse ||
           _controller.status == AnimationStatus.dismissed) {
-        if (disable) {
+        if (enter == Duration.zero) {
           _controller.value = 1.0;
         } else {
           _controller.forward();
         }
       }
     } else {
-      if (disable) {
+      if (exit == Duration.zero) {
         _controller.value = 0.0;
         _cachedChild = null;
       } else if (_cachedChild != null &&
@@ -260,6 +404,7 @@ class TvOneShotSlideScale extends StatefulWidget {
     this.duration = kTvMotionTab,
     this.curve = kTvCurveEnter,
     this.animateOnMount = false,
+    this.scaleType = TvMotionScaleType.transition,
   });
 
   final Object? triggerKey;
@@ -269,6 +414,7 @@ class TvOneShotSlideScale extends StatefulWidget {
   final Duration duration;
   final Curve curve;
   final bool animateOnMount;
+  final TvMotionScaleType scaleType;
 
   @override
   State<TvOneShotSlideScale> createState() => _TvOneShotSlideScaleState();
@@ -297,12 +443,16 @@ class _TvOneShotSlideScaleState extends State<TvOneShotSlideScale>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final bool disable = MediaQuery.disableAnimationsOf(context);
-    _controller.duration = disable ? Duration.zero : widget.duration;
+    final Duration resolved = tvMotionDuration(
+      context,
+      widget.duration,
+      type: widget.scaleType,
+    );
+    _controller.duration = resolved;
     if (!_didInitialize) {
       _didInitialize = true;
       if (widget.animateOnMount) {
-        if (disable) {
+        if (resolved == Duration.zero) {
           _controller.value = 1.0;
         } else {
           _controller.forward(from: 0.0);
@@ -321,11 +471,15 @@ class _TvOneShotSlideScaleState extends State<TvOneShotSlideScale>
         curve: widget.curve,
       );
     }
-    final bool disable = MediaQuery.disableAnimationsOf(context);
-    _controller.duration = disable ? Duration.zero : widget.duration;
+    final Duration resolved = tvMotionDuration(
+      context,
+      widget.duration,
+      type: widget.scaleType,
+    );
+    _controller.duration = resolved;
 
     if (oldWidget.triggerKey != widget.triggerKey) {
-      if (disable) {
+      if (resolved == Duration.zero) {
         _controller.value = 1.0;
       } else {
         _controller.forward(from: 0.0);

@@ -26,8 +26,8 @@ class SilenceMonitorAudioProcessor(
 
     companion object {
         private const val WINDOW_DURATION_MS = 250L
-        private const val SILENCE_THRESHOLD_DBFS = -45.0
-        private const val REQUIRED_SILENT_WINDOWS = 16 // 16 * 250 ms = 4.0 s
+        const val DEFAULT_SILENCE_THRESHOLD_DBFS = -45.0
+        const val DEFAULT_REQUIRED_SILENT_WINDOWS = 16 // 16 * 250 ms = 4.0 s
         private const val PCM16_FULL_SCALE = 32768.0
         private const val SILENCE_FLOOR_RMS = 1e-9
         private const val SILENCE_FLOOR_DBFS = -120.0
@@ -35,6 +35,12 @@ class SilenceMonitorAudioProcessor(
 
     @Volatile
     var monitoringEnabled: Boolean = false
+
+    @Volatile
+    var silenceThresholdDbfs: Double = DEFAULT_SILENCE_THRESHOLD_DBFS
+
+    @Volatile
+    var requiredSilentWindows: Int = DEFAULT_REQUIRED_SILENT_WINDOWS
 
     @Volatile
     private var resetRequested: Boolean = false
@@ -120,9 +126,11 @@ class SilenceMonitorAudioProcessor(
                 accumulatedSqSum = 0.0
                 accumulatedSamples = 0
 
-                if (dbfs < SILENCE_THRESHOLD_DBFS) {
+                val thresholdDbfs = silenceThresholdDbfs.coerceIn(-65.0, -25.0)
+                val requiredWindows = requiredSilentWindows.coerceIn(4, 40)
+                if (dbfs < thresholdDbfs) {
                     consecutiveSilentWindows++
-                    if (consecutiveSilentWindows >= REQUIRED_SILENT_WINDOWS &&
+                    if (consecutiveSilentWindows >= requiredWindows &&
                         !silenceEventEmitted
                     ) {
                         silenceEventEmitted = true

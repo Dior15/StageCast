@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'core/system_motion_scales.dart';
+import 'core/tv_motion.dart';
 import 'features/queue/queue_controller.dart';
 import 'features/settings/app_settings.dart';
 import 'features/settings/settings_controller.dart';
@@ -50,6 +52,7 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
   }
 
   Future<void> _bootstrap() async {
+    unawaited(ref.read(systemMotionScalesProvider.notifier).initialize());
     await ref.read(appSettingsProvider.notifier).hydrate();
     if (!mounted) return;
     final AppSettings settings = ref.read(appSettingsProvider);
@@ -67,9 +70,11 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        ref.read(appSettingsProvider).remoteServerEnabled) {
-      unawaited(ref.read(localRemoteServerProvider).refreshLanIp());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(systemMotionScalesProvider.notifier).refresh());
+      if (ref.read(appSettingsProvider).remoteServerEnabled) {
+        unawaited(ref.read(localRemoteServerProvider).refreshLanIp());
+      }
     }
   }
 
@@ -82,11 +87,28 @@ class _StageCastAppState extends ConsumerState<StageCastApp>
   @override
   Widget build(BuildContext context) {
     final AppSettings settings = ref.watch(appSettingsProvider);
+    final TvMotionScales systemScales = ref.watch(systemMotionScalesProvider);
+    final TvMotionScales effectiveScales =
+        settings.reduceAnimations ? TvMotionScales.disabled : systemScales;
     return MaterialApp(
       title: 'StageCast',
       debugShowCheckedModeBanner: false,
       theme: settings.theme.toThemeData(),
       themeAnimationDuration: Duration.zero,
+      builder: (BuildContext context, Widget? child) {
+        Widget current = child ?? const SizedBox.shrink();
+        if (settings.reduceAnimations) {
+          final MediaQueryData mq = MediaQuery.of(context);
+          current = MediaQuery(
+            data: mq.copyWith(disableAnimations: true),
+            child: current,
+          );
+        }
+        return TvMotionScope(
+          scales: effectiveScales,
+          child: current,
+        );
+      },
       home: const StageScreen(),
     );
   }

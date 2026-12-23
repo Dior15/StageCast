@@ -68,7 +68,11 @@ class _TvFocusCardState extends State<TvFocusCard> {
       Scrollable.ensureVisible(
         context,
         alignment: 0.5,
-        duration: const Duration(milliseconds: 140),
+        duration: tvMotionDuration(
+          context,
+          const Duration(milliseconds: 140),
+          type: TvMotionScaleType.animator,
+        ),
         curve: Curves.easeOut,
       );
     }

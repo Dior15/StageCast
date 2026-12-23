@@ -81,7 +81,11 @@ class _TvStepperPillState extends State<TvStepperPill> {
       Scrollable.ensureVisible(
         context,
         alignment: 0.5,
-        duration: const Duration(milliseconds: 140),
+        duration: tvMotionDuration(
+          context,
+          const Duration(milliseconds: 140),
+          type: TvMotionScaleType.animator,
+        ),
         curve: Curves.easeOut,
       );
     }
@@ -89,6 +93,9 @@ class _TvStepperPillState extends State<TvStepperPill> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (!mounted) {
+      return KeyEventResult.ignored;
+    }
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }

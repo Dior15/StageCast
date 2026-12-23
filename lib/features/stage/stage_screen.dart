@@ -99,7 +99,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
   bool _videoSurfaceCreated = false;
   int _searchSessionId = 0;
   int _drawerSessionId = 0;
-  int _settingsSessionId = 0;
+  GlobalKey<SettingsModalState> _settingsModalKey =
+      GlobalKey<SettingsModalState>(debugLabel: 'SettingsModal');
   int _homeReturnTick = 0;
   late final AnimationController _veilController;
   late final CurvedAnimation _veilCurved;
@@ -165,7 +166,12 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
   void _startVideoEnterVeil() {
     _veilFallbackTimer?.cancel();
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final Duration veilDuration = tvMotionDuration(
+      context,
+      kTvMotionVideoVeil,
+      type: TvMotionScaleType.transition,
+    );
+    if (veilDuration == Duration.zero) {
       _veilActive = false;
       _veilHoldingForSurface = false;
       _veilController.value = 0.0;
@@ -173,7 +179,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
     }
     _veilActive = true;
     _veilMaxAlpha = 255;
-    _veilController.reverseDuration = kTvMotionVideoVeil;
+    _veilController.reverseDuration = veilDuration;
     _veilController.value = 1.0;
     if (defaultTargetPlatform == TargetPlatform.android &&
         !_videoSurfaceCreated) {
@@ -193,27 +199,38 @@ class _StageScreenState extends ConsumerState<StageScreen>
     _veilFallbackTimer?.cancel();
     if (!_veilHoldingForSurface) return;
     _veilHoldingForSurface = false;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final Duration veilDuration = tvMotionDuration(
+      context,
+      kTvMotionVideoVeil,
+      type: TvMotionScaleType.transition,
+    );
+    if (veilDuration == Duration.zero) {
       _veilController.value = 0.0;
       if (_veilActive && mounted) {
         setState(() => _veilActive = false);
       }
       return;
     }
+    _veilController.reverseDuration = veilDuration;
     _veilController.reverse();
   }
 
   void _startHomeReturnVeil() {
     _veilFallbackTimer?.cancel();
     _veilHoldingForSurface = false;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final Duration veilDuration = tvMotionDuration(
+      context,
+      const Duration(milliseconds: 180),
+      type: TvMotionScaleType.transition,
+    );
+    if (veilDuration == Duration.zero) {
       _veilActive = false;
       _veilController.value = 0.0;
       return;
     }
     _veilActive = true;
     _veilMaxAlpha = 200;
-    _veilController.reverseDuration = const Duration(milliseconds: 180);
+    _veilController.reverseDuration = veilDuration;
     _veilController.value = 1.0;
     _veilController.reverse();
   }
@@ -585,7 +602,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
     _hudHideTimer?.cancel();
     setState(() {
       if (!_settingsOpen) {
-        _settingsSessionId++;
+        _settingsModalKey =
+            GlobalKey<SettingsModalState>(debugLabel: 'SettingsModal');
       }
       _settingsOpen = true;
       _drawerOpen = false;
@@ -656,6 +674,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
     }
     if (_settingsOpen) {
       _lastBackPressedAt = null;
+      if (_settingsModalKey.currentState?.handleBack() ?? false) {
+        return;
+      }
       _closeSettings();
       return;
     }
@@ -806,8 +827,11 @@ class _StageScreenState extends ConsumerState<StageScreen>
         if (shouldSeek && !_searchOpen && !_drawerOpen && !_settingsOpen) {
           final StageState state = ref.read(stageControllerProvider);
           if (!state.isIdle && !_hudVisible) {
-            ref.read(stageControllerProvider.notifier).seekRelative(10000);
-            _showToast('Seek +10s');
+            final int seekSec = ref.read(appSettingsProvider).seekStepSeconds;
+            ref
+                .read(stageControllerProvider.notifier)
+                .seekRelative(seekSec * 1000);
+            _showToast('Seek +${seekSec}s');
             return KeyEventResult.handled;
           }
         }
@@ -890,9 +914,10 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
     if (key == LogicalKeyboardKey.mediaRewind) {
       if (!state.isIdle) {
-        controller.seekRelative(-10000);
+        final int seekSec = ref.read(appSettingsProvider).seekStepSeconds;
+        controller.seekRelative(-seekSec * 1000);
         if (!_hudVisible) {
-          _showToast('Seek -10s');
+          _showToast('Seek -${seekSec}s');
         }
         return KeyEventResult.handled;
       }
@@ -901,9 +926,10 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
     if (key == LogicalKeyboardKey.mediaFastForward) {
       if (!state.isIdle) {
-        controller.seekRelative(10000);
+        final int seekSec = ref.read(appSettingsProvider).seekStepSeconds;
+        controller.seekRelative(seekSec * 1000);
         if (!_hudVisible) {
-          _showToast('Seek +10s');
+          _showToast('Seek +${seekSec}s');
         }
         return KeyEventResult.handled;
       }
@@ -946,6 +972,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowUp) {
+        if (!ref.read(appSettingsProvider).quickKeyStepEnabled) {
+          return KeyEventResult.handled;
+        }
         controller.stepPitch(1).then((_) {
           if (mounted) {
             final int st = ref.read(stageControllerProvider).playback.semitones;
@@ -955,6 +984,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowDown) {
+        if (!ref.read(appSettingsProvider).quickKeyStepEnabled) {
+          return KeyEventResult.handled;
+        }
         controller.stepPitch(-1).then((_) {
           if (mounted) {
             final int st = ref.read(stageControllerProvider).playback.semitones;
@@ -964,8 +996,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowLeft) {
-        controller.seekRelative(-10000);
-        _showToast('Seek -10s');
+        final int seekSec = ref.read(appSettingsProvider).seekStepSeconds;
+        controller.seekRelative(-seekSec * 1000);
+        _showToast('Seek -${seekSec}s');
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowRight) {
@@ -1009,13 +1042,22 @@ class _StageScreenState extends ConsumerState<StageScreen>
       _focusNodeIfAttached(_idleSearchFocusNode);
     }
     if (_idleScrollController.hasClients && _idleScrollController.offset > 0) {
-      unawaited(
-        _idleScrollController.animateTo(
-          0.0,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-        ),
+      final Duration duration = tvMotionDuration(
+        context,
+        const Duration(milliseconds: 180),
+        type: TvMotionScaleType.animator,
       );
+      if (duration == Duration.zero) {
+        _idleScrollController.jumpTo(0.0);
+      } else {
+        unawaited(
+          _idleScrollController.animateTo(
+            0.0,
+            duration: duration,
+            curve: Curves.easeOut,
+          ),
+        );
+      }
     }
   }
 
@@ -1289,6 +1331,11 @@ class _StageScreenState extends ConsumerState<StageScreen>
                               isPlaying: state.playback.isPlaying,
                               tempo: state.playback.tempo,
                               avSyncOffsetMs: state.playback.avSyncOffsetMs,
+                              lyricsTimingOffsetMs:
+                                  settings.lyricsTimingOffsetMs,
+                              backgroundColor:
+                                  settings.lyricsBackgroundStyle.backgroundColor,
+                              showCountdownDots: settings.showLyricsCountdown,
                               textScale: settings.lyricsTextScale,
                               highlightMode: settings.lyricsHighlightMode,
                               hudVisible: showHud,
@@ -1416,6 +1463,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                       ),
                       child: _buildPlaybackHudBottomDock(
                         theme,
+                        settings,
                         state,
                       ),
                     ),
@@ -1519,6 +1567,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
           visible: showSearch,
           enterDuration: kTvMotionModalEnter,
           exitDuration: kTvMotionModalExit,
+          scaleType: TvMotionScaleType.window,
           transitionBuilder: (
             BuildContext context,
             Animation<double> animation,
@@ -1547,6 +1596,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
           visible: _settingsOpen,
           enterDuration: kTvMotionModalEnter,
           exitDuration: kTvMotionModalExit,
+          scaleType: TvMotionScaleType.window,
           transitionBuilder: (
             BuildContext context,
             Animation<double> animation,
@@ -1558,7 +1608,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
             child: child,
           ),
           child: SettingsModal(
-            key: ValueKey<int>(_settingsSessionId),
+            key: _settingsModalKey,
             paintBackdrop: false,
             isMinimized: _isMinimized,
             onClose: _closeSettings,
@@ -1713,6 +1763,10 @@ class _StageScreenState extends ConsumerState<StageScreen>
                         isPlaying: state.playback.isPlaying,
                         tempo: state.playback.tempo,
                         avSyncOffsetMs: state.playback.avSyncOffsetMs,
+                        lyricsTimingOffsetMs: settings.lyricsTimingOffsetMs,
+                        backgroundColor:
+                            settings.lyricsBackgroundStyle.backgroundColor,
+                        showCountdownDots: settings.showLyricsCountdown,
                         textScale: settings.lyricsTextScale,
                         highlightMode: settings.lyricsHighlightMode,
                         hudVisible: false,
@@ -1726,7 +1780,17 @@ class _StageScreenState extends ConsumerState<StageScreen>
       ),
     );
 
-    return Theme(data: theme.toThemeData(), child: scaffold);
+    final MediaQueryData mq = MediaQuery.of(context);
+    final Widget reducedMotionRoot = settings.reduceAnimations
+        ? TvMotionScope(
+            scales: TvMotionScales.disabled,
+            child: MediaQuery(
+              data: mq.copyWith(disableAnimations: true),
+              child: scaffold,
+            ),
+          )
+        : scaffold;
+    return Theme(data: theme.toThemeData(), child: reducedMotionRoot);
   }
 
   Widget _buildIdleStage(
@@ -1796,7 +1860,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
         <(FocusNode row, FocusNode first)>[
       (_karaokeRowFocusNode, _firstKaraokeFocusNode),
       (_songsRowFocusNode, _firstSongFocusNode),
-      (_recentRowFocusNode, _firstRecentFocusNode),
+      if (settings.showHomeRecentPlays)
+        (_recentRowFocusNode, _firstRecentFocusNode),
     ];
 
     return DecoratedBox(
@@ -2343,28 +2408,32 @@ class _StageScreenState extends ConsumerState<StageScreen>
                                           ],
                                         ),
                                       ],
-                                      const SizedBox(height: 8),
-                                      const TvKeycapHintBar(
-                                        spacing: 12,
-                                        items: <TvKeycapItem>[
-                                          TvKeycapItem(
-                                            keyLabel: 'OK',
-                                            actionLabel: 'HUD',
-                                          ),
-                                          TvKeycapItem(
-                                            keyLabel: '▲/▼',
-                                            actionLabel: 'Key ±1',
-                                          ),
-                                          TvKeycapItem(
-                                            keyLabel: '◄/►',
-                                            actionLabel: 'Seek ±10s',
-                                          ),
-                                          TvKeycapItem(
-                                            keyLabel: 'MENU',
-                                            actionLabel: 'Controls',
-                                          ),
-                                        ],
-                                      ),
+                                      if (settings.showRemoteHints) ...<Widget>[
+                                        const SizedBox(height: 8),
+                                        TvKeycapHintBar(
+                                          spacing: 12,
+                                          items: <TvKeycapItem>[
+                                            const TvKeycapItem(
+                                              keyLabel: 'OK',
+                                              actionLabel: 'HUD',
+                                            ),
+                                            if (settings.quickKeyStepEnabled)
+                                              const TvKeycapItem(
+                                                keyLabel: '▲/▼',
+                                                actionLabel: 'Key ±1',
+                                              ),
+                                            TvKeycapItem(
+                                              keyLabel: '◄/►',
+                                              actionLabel:
+                                                  'Seek ±${settings.seekStepSeconds}s',
+                                            ),
+                                            const TvKeycapItem(
+                                              keyLabel: 'MENU',
+                                              actionLabel: 'Controls',
+                                            ),
+                                          ],
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -2405,7 +2474,8 @@ class _StageScreenState extends ConsumerState<StageScreen>
                           onMoveDown: () => _focusFirstAvailableShelf(
                             <(FocusNode, FocusNode)>[
                               (_songsRowFocusNode, _firstSongFocusNode),
-                              (_recentRowFocusNode, _firstRecentFocusNode),
+                              if (settings.showHomeRecentPlays)
+                                (_recentRowFocusNode, _firstRecentFocusNode),
                             ],
                           ),
                         ),
@@ -2446,39 +2516,50 @@ class _StageScreenState extends ConsumerState<StageScreen>
                               _focusIdleHeaderAndScrollTop();
                             }
                           },
-                          onMoveDown: () => _focusFirstAvailableShelf(
-                            <(FocusNode, FocusNode)>[
-                              (_recentRowFocusNode, _firstRecentFocusNode),
-                            ],
-                          ),
+                          onMoveDown: settings.showHomeRecentPlays
+                              ? () => _focusFirstAvailableShelf(
+                                    <(FocusNode, FocusNode)>[
+                                      (
+                                        _recentRowFocusNode,
+                                        _firstRecentFocusNode,
+                                      ),
+                                    ],
+                                  )
+                              : () {},
                         ),
-                        const SizedBox(height: 12),
+                        if (settings.showHomeRecentPlays) ...<Widget>[
+                          const SizedBox(height: 12),
 
-                        // Row 3: Recent Plays (recalls saved singer preferences)
-                        HomeVideoShelf(
-                          key: _recentShelfKey,
-                          title: 'RECENT PLAYS',
-                          defaultChipLabel: 'RECENTLY SUNG',
-                          items: recentItems,
-                          emptyMessage:
-                              'Sing a song from Karaoke, Songs, or Search to see your Recent Plays here.',
-                          rowFocusNode: _recentRowFocusNode,
-                          firstItemFocusNode: _firstRecentFocusNode,
-                          queuedVideoIds: queuedVideoIds,
-                          onItemPressed: (HomeShelfCardData item) =>
-                              _onHomeTrackSelected(_HomeShelfKind.recent, item),
-                          onMoveUp: () {
-                            if (!_focusFirstAvailableShelf(
-                              <(FocusNode, FocusNode)>[
-                                (_songsRowFocusNode, _firstSongFocusNode),
-                                (_karaokeRowFocusNode, _firstKaraokeFocusNode),
-                              ],
-                            )) {
-                              _focusIdleHeaderAndScrollTop();
-                            }
-                          },
-                          onMoveDown: () {},
-                        ),
+                          // Row 3: Recent Plays (recalls saved singer preferences)
+                          HomeVideoShelf(
+                            key: _recentShelfKey,
+                            title: 'RECENT PLAYS',
+                            defaultChipLabel: 'RECENTLY SUNG',
+                            items: recentItems,
+                            emptyMessage:
+                                'Sing a song from Karaoke, Songs, or Search to see your Recent Plays here.',
+                            rowFocusNode: _recentRowFocusNode,
+                            firstItemFocusNode: _firstRecentFocusNode,
+                            queuedVideoIds: queuedVideoIds,
+                            onItemPressed: (HomeShelfCardData item) =>
+                                _onHomeTrackSelected(
+                                    _HomeShelfKind.recent, item),
+                            onMoveUp: () {
+                              if (!_focusFirstAvailableShelf(
+                                <(FocusNode, FocusNode)>[
+                                  (_songsRowFocusNode, _firstSongFocusNode),
+                                  (
+                                    _karaokeRowFocusNode,
+                                    _firstKaraokeFocusNode,
+                                  ),
+                                ],
+                              )) {
+                                _focusIdleHeaderAndScrollTop();
+                              }
+                            },
+                            onMoveDown: () {},
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -2918,8 +2999,10 @@ class _StageScreenState extends ConsumerState<StageScreen>
 
   Widget _buildPlaybackHudBottomDock(
     StageTheme theme,
+    AppSettings settings,
     StageState state,
   ) {
+    final int seekSec = settings.seekStepSeconds;
     final StageController controller =
         ref.read(stageControllerProvider.notifier);
     final KaraokePlaybackState playback = state.playback;
@@ -3067,13 +3150,13 @@ class _StageScreenState extends ConsumerState<StageScreen>
                   ),
                   const SizedBox(width: 10),
                   TvFocusButton(
-                    label: '-10s',
+                    label: '-${seekSec}s',
                     icon: Icons.replay_10_rounded,
                     variant: TvButtonVariant.secondary,
                     compact: true,
                     onFocusChange: (_) => _scheduleHudAutoHide(),
                     onPressed: () {
-                      controller.seekRelative(-10000);
+                      controller.seekRelative(-seekSec * 1000);
                       _scheduleHudAutoHide();
                     },
                   ),
@@ -3100,13 +3183,13 @@ class _StageScreenState extends ConsumerState<StageScreen>
                   ),
                   const SizedBox(width: 12),
                   TvFocusButton(
-                    label: '+10s',
+                    label: '+${seekSec}s',
                     icon: Icons.forward_10_rounded,
                     variant: TvButtonVariant.secondary,
                     compact: true,
                     onFocusChange: (_) => _scheduleHudAutoHide(),
                     onPressed: () {
-                      controller.seekRelative(10000);
+                      controller.seekRelative(seekSec * 1000);
                       _scheduleHudAutoHide();
                     },
                   ),

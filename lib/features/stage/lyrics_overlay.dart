@@ -28,6 +28,9 @@ class LyricsOverlay extends StatefulWidget {
     required this.hudVisible,
     this.playbackListenable,
     this.avSyncOffsetMs = 0,
+    this.lyricsTimingOffsetMs = 0,
+    this.backgroundColor,
+    this.showCountdownDots = true,
     this.textScale = 1.0,
     this.highlightMode = LyricsHighlightMode.sweep,
     this.docked = false,
@@ -50,6 +53,9 @@ class LyricsOverlay extends StatefulWidget {
   /// lyrics directly without rebuilding parent screens.
   final ValueListenable<KaraokePlaybackState>? playbackListenable;
   final int avSyncOffsetMs;
+  final int lyricsTimingOffsetMs;
+  final Color? backgroundColor;
+  final bool showCountdownDots;
   final double textScale;
   final LyricsHighlightMode highlightMode;
   final bool docked;
@@ -113,6 +119,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         oldWidget.tempo != widget.tempo ||
         oldWidget.lyrics != widget.lyrics ||
         oldWidget.avSyncOffsetMs != widget.avSyncOffsetMs ||
+        oldWidget.lyricsTimingOffsetMs != widget.lyricsTimingOffsetMs ||
+        oldWidget.showCountdownDots != widget.showCountdownDots ||
         oldWidget.highlightMode != widget.highlightMode ||
         oldWidget.playbackListenable != widget.playbackListenable;
 
@@ -166,7 +174,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
   }
 
   int _effectivePositionMs(int rawPositionMs) {
-    final int shifted = rawPositionMs - widget.avSyncOffsetMs;
+    final int shifted =
+        rawPositionMs - widget.avSyncOffsetMs + widget.lyricsTimingOffsetMs;
     return shifted < 0 ? 0 : shifted;
   }
 
@@ -400,6 +409,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
                   textDirection: Directionality.of(context),
                   textScaler: MediaQuery.textScalerOf(context),
                   avSyncOffsetMs: widget.avSyncOffsetMs,
+                  lyricsTimingOffsetMs: widget.lyricsTimingOffsetMs,
                   positionNotifier: _positionNotifier,
                 ),
               ),
@@ -517,8 +527,9 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
               ? lyrics.lines[activeIdx]
               : null;
       final LyricLine? nextLine = lyrics.nextLyricLineAt(effectivePositionMs);
-      final int countdownDots =
-          _computeCountdownDots(lyrics, activeLine, effectivePositionMs);
+      final int countdownDots = widget.showCountdownDots
+          ? _computeCountdownDots(lyrics, activeLine, effectivePositionMs)
+          : 0;
 
       final Widget primaryWidget;
       if (activeLine != null) {
@@ -576,6 +587,8 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
       );
     }
 
+    final Color resolvedBgColor = widget.backgroundColor ?? theme.lyricsOverlayBg;
+
     if (docked) {
       final double dockedMinHeight = (110.0 * scale).clamp(84.0, 150.0);
       return IgnorePointer(
@@ -600,9 +613,14 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
                 decoration: BoxDecoration(
-                  color: theme.lyricsOverlayBg,
+                  color: resolvedBgColor,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: theme.hudBorder, width: 1.2),
+                  border: Border.all(
+                    color: resolvedBgColor.a > 0.01
+                        ? theme.hudBorder
+                        : const Color(0x00000000),
+                    width: 1.2,
+                  ),
                 ),
                 child: content,
               ),
@@ -613,7 +631,11 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     }
 
     return AnimatedPositioned(
-      duration: tvMotionDuration(context, kTvMotionStandard),
+      duration: tvMotionDuration(
+        context,
+        kTvMotionStandard,
+        type: TvMotionScaleType.transition,
+      ),
       curve: kTvCurveEnter,
       left: overscan.left,
       right: overscan.right,
@@ -623,9 +645,14 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
             decoration: BoxDecoration(
-              color: theme.lyricsOverlayBg,
+              color: resolvedBgColor,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.hudBorder, width: 1.2),
+              border: Border.all(
+                color: resolvedBgColor.a > 0.01
+                    ? theme.hudBorder
+                    : const Color(0x00000000),
+                width: 1.2,
+              ),
             ),
             child: content,
           ),
@@ -801,6 +828,7 @@ class _KaraokeSweepPainter extends CustomPainter {
     required this.textDirection,
     required this.textScaler,
     required this.avSyncOffsetMs,
+    this.lyricsTimingOffsetMs = 0,
     required this.positionNotifier,
   }) : super(repaint: positionNotifier);
 
@@ -813,6 +841,7 @@ class _KaraokeSweepPainter extends CustomPainter {
   final TextDirection textDirection;
   final TextScaler textScaler;
   final int avSyncOffsetMs;
+  final int lyricsTimingOffsetMs;
   final ValueNotifier<int> positionNotifier;
 
   int _lineIndexForBox(TextBox box) {
@@ -915,7 +944,8 @@ class _KaraokeSweepPainter extends CustomPainter {
       return;
     }
 
-    final int shiftedMs = positionNotifier.value - avSyncOffsetMs;
+    final int shiftedMs =
+        positionNotifier.value - avSyncOffsetMs + lyricsTimingOffsetMs;
     final int effectiveMs = shiftedMs < 0 ? 0 : shiftedMs;
     final ({int lineIndex, double sweepX}) cursor =
         _computeSweepCursor(effectiveMs, size);
@@ -973,6 +1003,7 @@ class _KaraokeSweepPainter extends CustomPainter {
         oldDelegate.textDirection != textDirection ||
         oldDelegate.textScaler != textScaler ||
         oldDelegate.avSyncOffsetMs != avSyncOffsetMs ||
+        oldDelegate.lyricsTimingOffsetMs != lyricsTimingOffsetMs ||
         oldDelegate.positionNotifier != positionNotifier;
   }
 }

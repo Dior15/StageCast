@@ -104,6 +104,8 @@ class KaraokePlayerPlugin private constructor(
     @Volatile
     private var lyricsActive: Boolean = false
 
+    private var currentVideoResizeMode: String = "fit"
+
     private var currentSemitones: Int = 0
     private var currentTempo: Float = 1.0f
     private var currentPitchMultiplier: Float = 1.0f
@@ -263,6 +265,7 @@ class KaraokePlayerPlugin private constructor(
 
         val created = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .build()
             .apply {
                 setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
@@ -276,6 +279,7 @@ class KaraokePlayerPlugin private constructor(
 
     fun attachSurfaceView(view: KaraokeSurfaceView) {
         activeSurfaceView = view
+        view.setResizeMode(currentVideoResizeMode)
         if (hasRenderedFirstFrame) {
             view.hideShutter()
         } else {
@@ -442,6 +446,48 @@ class KaraokePlayerPlugin private constructor(
                     )
                     vocalRemoverProcessor.vocalBandGamma = gamma
                     emitState()
+                    result.success(null)
+                }
+
+                "setVocalBassKeepHz" -> {
+                    val hz = (
+                        call.argument<Number>("hz")?.toInt()
+                            ?: VocalRemoverAudioProcessor.DEFAULT_BASS_KEEP_HZ
+                        ).coerceIn(
+                        VocalRemoverAudioProcessor.MIN_BASS_KEEP_HZ,
+                        VocalRemoverAudioProcessor.MAX_BASS_KEEP_HZ,
+                    )
+                    vocalRemoverProcessor.vocalBassKeepHz = hz
+                    emitState()
+                    result.success(null)
+                }
+
+                "setSoundboardVolume" -> {
+                    val volume = (call.argument<Number>("volume")?.toFloat() ?: 1.0f)
+                        .coerceIn(0f, 1f)
+                    soundboardPlayer.volume = volume
+                    result.success(null)
+                }
+
+                "setVideoResizeMode" -> {
+                    val rawMode = call.argument<String>("mode")?.trim()?.lowercase().orEmpty()
+                    currentVideoResizeMode = if (rawMode == "fill") "fill" else "fit"
+                    activeSurfaceView?.setResizeMode(currentVideoResizeMode)
+                    result.success(null)
+                }
+
+                "setSilenceMonitorConfig" -> {
+                    val thresholdDbfs = (
+                        call.argument<Number>("thresholdDbfs")?.toDouble()
+                            ?: SilenceMonitorAudioProcessor.DEFAULT_SILENCE_THRESHOLD_DBFS
+                        ).coerceIn(-65.0, -25.0)
+                    val requiredWindows = (
+                        call.argument<Number>("requiredWindows")?.toInt()
+                            ?: SilenceMonitorAudioProcessor.DEFAULT_REQUIRED_SILENT_WINDOWS
+                        ).coerceIn(4, 40)
+                    silenceMonitorProcessor.silenceThresholdDbfs = thresholdDbfs
+                    silenceMonitorProcessor.requiredSilentWindows = requiredWindows
+                    silenceMonitorProcessor.resetWindow()
                     result.success(null)
                 }
 

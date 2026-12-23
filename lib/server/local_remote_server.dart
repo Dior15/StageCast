@@ -524,6 +524,8 @@ class LocalRemoteServer {
             'semitoneOffset': state.playback.semitones,
             'tempoMultiplier': state.playback.tempo,
             'vocalCut': track.vocalCut,
+            'vocalVolume': track.effectiveVocalVolume,
+            'lyricsEnabled': track.lyricsEnabled,
             'lyricsAvailable': state.lyricsAvailable,
           };
 
@@ -608,6 +610,10 @@ class LocalRemoteServer {
         _handleSetTempo(payload);
       case 'TOGGLE_VOCAL_CUT':
         _handleToggleVocalCut(payload);
+      case 'SET_VOCAL_VOLUME':
+        _handleSetVocalVolume(payload);
+      case 'TOGGLE_LYRICS':
+        _handleToggleLyrics(payload);
       case 'PLAYER_ACTION':
         _handlePlayerAction(payload);
       case 'PLAY_SFX':
@@ -675,6 +681,18 @@ class LocalRemoteServer {
     final Object? enabled = payload['enabled'];
     if (enabled is! bool) return;
     unawaited(_stageController.setVocalCut(enabled));
+  }
+
+  void _handleSetVocalVolume(Map<String, Object?> payload) {
+    final num? volume = payload['vocalVolume'] as num?;
+    if (volume == null) return;
+    unawaited(_stageController.setVocalVolume(volume.toDouble()));
+  }
+
+  void _handleToggleLyrics(Map<String, Object?> payload) {
+    final Object? enabled = payload['enabled'];
+    if (enabled is! bool) return;
+    unawaited(_stageController.setLyricsEnabled(enabled));
   }
 
   void _handlePlayerAction(Map<String, Object?> payload) {

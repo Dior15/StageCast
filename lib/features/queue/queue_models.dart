@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/constants.dart';
 import '../../data/db/app_database.dart';
 import '../../data/lyrics/lrclib_client.dart';
 import '../../data/youtube/stream_extractor.dart';
@@ -20,6 +21,8 @@ class QueueItem {
     this.semitoneOffset = 0,
     this.tempoMultiplier = 1.0,
     this.vocalCut = false,
+    this.vocalVolume = kDefaultVocalCutVolume,
+    this.lyricsEnabled = false,
   });
 
   final String id;
@@ -32,6 +35,11 @@ class QueueItem {
   final int semitoneOffset;
   final double tempoMultiplier;
   final bool vocalCut;
+  final double vocalVolume;
+  final bool lyricsEnabled;
+
+  /// Effective lead vocal level (`1.0` when Vocal Cut is bypassed/OFF).
+  double get effectiveVocalVolume => vocalCut ? vocalVolume : kMaxVocalVolume;
 
   factory QueueItem.fromTrack(
     YoutubeTrack track, {
@@ -40,6 +48,8 @@ class QueueItem {
     int semitoneOffset = 0,
     double tempoMultiplier = 1.0,
     bool vocalCut = false,
+    double vocalVolume = kDefaultVocalCutVolume,
+    bool lyricsEnabled = false,
   }) {
     return QueueItem(
       id: id,
@@ -52,6 +62,8 @@ class QueueItem {
       semitoneOffset: semitoneOffset,
       tempoMultiplier: tempoMultiplier,
       vocalCut: vocalCut,
+      vocalVolume: vocalVolume,
+      lyricsEnabled: lyricsEnabled,
     );
   }
 
@@ -66,6 +78,8 @@ class QueueItem {
     int? semitoneOffset,
     double? tempoMultiplier,
     bool? vocalCut,
+    double? vocalVolume,
+    bool? lyricsEnabled,
   }) {
     return QueueItem(
       id: id ?? this.id,
@@ -78,6 +92,8 @@ class QueueItem {
       semitoneOffset: semitoneOffset ?? this.semitoneOffset,
       tempoMultiplier: tempoMultiplier ?? this.tempoMultiplier,
       vocalCut: vocalCut ?? this.vocalCut,
+      vocalVolume: vocalVolume ?? this.vocalVolume,
+      lyricsEnabled: lyricsEnabled ?? this.lyricsEnabled,
     );
   }
 }

@@ -32,7 +32,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Native YouTube metadata & stream extractor plugin backed by NewPipeExtractor.
@@ -54,7 +53,9 @@ class NewPipeExtractorPlugin private constructor() : MethodChannel.MethodCallHan
             "ytimg.com",
         )
 
-        private val initialized = AtomicBoolean(false)
+        private val initLock = Any()
+        @Volatile
+        private var initialized = false
 
         fun register(flutterEngine: FlutterEngine): NewPipeExtractorPlugin {
             val plugin = NewPipeExtractorPlugin()
@@ -63,8 +64,12 @@ class NewPipeExtractorPlugin private constructor() : MethodChannel.MethodCallHan
         }
 
         private fun ensureInitialized() {
-            if (initialized.compareAndSet(false, true)) {
-                NewPipe.init(OkHttpDownloader.instance, Localization.DEFAULT)
+            if (initialized) return
+            synchronized(initLock) {
+                if (!initialized) {
+                    NewPipe.init(OkHttpDownloader.instance, Localization.DEFAULT)
+                    initialized = true
+                }
             }
         }
     }

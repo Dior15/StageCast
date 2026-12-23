@@ -377,10 +377,12 @@ class StageController extends Notifier<StageState> {
   Future<void> playNow(
     YoutubeTrack track, {
     String singerName = 'Host',
+    bool defaultLyricsEnabled = false,
   }) async {
     final QueueItem item = await _buildQueueItemWithRecall(
       track,
       singerName: singerName,
+      defaultLyricsEnabled: defaultLyricsEnabled,
     );
     await _startTrack(item);
   }
@@ -389,10 +391,12 @@ class StageController extends Notifier<StageState> {
     YoutubeTrack track, {
     String singerName = 'Host',
     bool playIfIdle = true,
+    bool defaultLyricsEnabled = false,
   }) async {
     final QueueItem item = await _buildQueueItemWithRecall(
       track,
       singerName: singerName,
+      defaultLyricsEnabled: defaultLyricsEnabled,
     );
     if (state.currentTrack == null && playIfIdle) {
       await _startTrack(item);
@@ -409,12 +413,15 @@ class StageController extends Notifier<StageState> {
   Future<void> playNext(
     YoutubeTrack track, {
     String singerName = 'Host',
+    bool playIfIdle = true,
+    bool defaultLyricsEnabled = false,
   }) async {
     final QueueItem item = await _buildQueueItemWithRecall(
       track,
       singerName: singerName,
+      defaultLyricsEnabled: defaultLyricsEnabled,
     );
-    if (state.currentTrack == null) {
+    if (state.currentTrack == null && playIfIdle) {
       await _startTrack(item);
       return;
     }
@@ -513,6 +520,8 @@ class StageController extends Notifier<StageState> {
     _handledEndedGeneration = null;
     final bool wasVocalCut =
         (state.currentTrack?.vocalCut ?? false) || state.playback.vocalCutEnabled;
+    final bool wasLyricsActive =
+        (state.currentTrack?.lyricsEnabled ?? false) || state.playback.lyricsActive;
     state = state.copyWith(
       clearCurrentTrack: true,
       clearResolvedStream: true,
@@ -528,6 +537,13 @@ class StageController extends Notifier<StageState> {
         await _player.setVocalCut(false);
       } catch (e, st) {
         debugPrint('Failed to reset vocal cut on idle: $e\n$st');
+      }
+    }
+    if (wasLyricsActive) {
+      try {
+        await _player.setLyricsActive(false);
+      } catch (e, st) {
+        debugPrint('Failed to reset lyrics active on idle: $e\n$st');
       }
     }
     await _player.stop();
@@ -606,10 +622,78 @@ class StageController extends Notifier<StageState> {
   }
 
   Future<void> setVocalCut(bool enabled) async {
-    await _player.setVocalCut(enabled);
+    final QueueItem? current = state.currentTrack;
+    double targetVolume =
+        (current?.vocalVolume ?? state.playback.vocalVolume)
+            .clamp(kMinVocalVolume, kMaxVocalVolume);
+    if (enabled && targetVolume >= 0.995) {
+      targetVolume = kDefaultVocalCutVolume;
+    }
+
+    if (enabled) {
+      await _player.setVocalVolume(targetVolume);
+      await _player.setVocalCut(true);
+    } else {
+      await _player.setVocalCut(false);
+    }
+
+    if (current != null) {
+      final QueueItem updated = current.copyWith(
+        vocalCut: enabled,
+        vocalVolume: targetVolume,
+      );
+      state = state.copyWith(currentTrack: updated);
+      unawaited(_persistTrackPrefs(updated));
+    }
+  }
+
+  Future<void> setVocalVolume(double volume) async {
+    final double clamped =
+        ((volume.clamp(kMinVocalVolume, kMaxVocalVolume)) * 100).round() /
+            100.0;
+    final QueueItem? current = state.currentTrack;
+
+    if (clamped >= 0.995) {
+      await _player.setVocalCut(false);
+      if (current != null) {
+        final double preservedVolume =
+            current.vocalVolume >= 0.995 ? kDefaultVocalCutVolume : current.vocalVolume;
+        final QueueItem updated = current.copyWith(
+          vocalCut: false,
+          vocalVolume: preservedVolume,
+        );
+        state = state.copyWith(currentTrack: updated);
+        unawaited(_persistTrackPrefs(updated));
+      }
+      return;
+    }
+
+    await _player.setVocalVolume(clamped);
+    await _player.setVocalCut(true);
+    if (current != null) {
+      final QueueItem updated = current.copyWith(
+        vocalCut: true,
+        vocalVolume: clamped,
+      );
+      state = state.copyWith(currentTrack: updated);
+      unawaited(_persistTrackPrefs(updated));
+    }
+  }
+
+  Future<void> stepVocalVolume(double delta) {
+    final bool vocalCutOn =
+        state.currentTrack?.vocalCut ?? state.playback.vocalCutEnabled;
+    final double currentEffective = vocalCutOn
+        ? (state.currentTrack?.vocalVolume ?? state.playback.vocalVolume)
+        : kMaxVocalVolume;
+    return setVocalVolume(currentEffective + delta);
+  }
+
+  Future<void> setLyricsEnabled(bool enabled) async {
+    await _player.setLyricsActive(enabled);
     final QueueItem? current = state.currentTrack;
     if (current != null) {
-      final QueueItem updated = current.copyWith(vocalCut: enabled);
+      final QueueItem updated = current.copyWith(lyricsEnabled: enabled);
       state = state.copyWith(currentTrack: updated);
       unawaited(_persistTrackPrefs(updated));
 
@@ -682,12 +766,15 @@ class StageController extends Notifier<StageState> {
   Future<QueueItem> _buildQueueItemWithRecall(
     YoutubeTrack track, {
     required String singerName,
+    bool defaultLyricsEnabled = false,
   }) async {
     final String normalizedSinger =
         singerName.trim().isEmpty ? 'Host' : singerName.trim();
     int semitoneOffset = 0;
     double tempoMultiplier = 1.0;
     bool vocalCut = false;
+    double vocalVolume = kDefaultVocalCutVolume;
+    bool lyricsEnabled = defaultLyricsEnabled;
 
     try {
       final AppDatabase db = ref.read(appDatabaseProvider);
@@ -701,6 +788,12 @@ class StageController extends Notifier<StageState> {
             ((pref.tempoMultiplier.clamp(kMinTempo, kMaxTempo)) * 100).round() /
                 100.0;
         vocalCut = pref.vocalCutDefault;
+        vocalVolume =
+            ((pref.vocalVolumeDefault.clamp(kMinVocalVolume, kMaxVocalVolume)) *
+                        100)
+                    .round() /
+                100.0;
+        lyricsEnabled = pref.lyricsDefault;
       }
     } catch (e, st) {
       debugPrint('Singer recall skipped for "$normalizedSinger": $e\n$st');
@@ -713,6 +806,8 @@ class StageController extends Notifier<StageState> {
       semitoneOffset: semitoneOffset,
       tempoMultiplier: tempoMultiplier,
       vocalCut: vocalCut,
+      vocalVolume: vocalVolume,
+      lyricsEnabled: lyricsEnabled,
     );
   }
 
@@ -739,6 +834,11 @@ class StageController extends Notifier<StageState> {
         semitoneOffset: track.semitoneOffset,
         tempoMultiplier: track.tempoMultiplier,
         vocalCutDefault: track.vocalCut,
+        vocalVolumeDefault: track.vocalVolume,
+        lyricsDefault: track.lyricsEnabled,
+        channelName: track.channelName,
+        durationSec: track.durationSec,
+        thumbnailUrl: track.thumbnailUrl,
       );
       final List<RecentFavorite> favorites = await db.getRecentFavorites();
       if (!_disposed) {
@@ -857,7 +957,7 @@ class StageController extends Notifier<StageState> {
 
     if (!isRecovery) {
       unawaited(_persistTrackPrefs(track));
-      if (track.vocalCut) {
+      if (track.lyricsEnabled) {
         unawaited(_fetchLyricsForTrack(track, generation));
       }
     }
@@ -903,6 +1003,8 @@ class StageController extends Notifier<StageState> {
         semitones: track.semitoneOffset,
         tempo: track.tempoMultiplier,
         vocalCut: track.vocalCut,
+        vocalVolume: track.vocalVolume,
+        lyricsActive: track.lyricsEnabled,
         startPositionMs: startPositionMs,
       );
       if (generation != _loadGeneration) return;
@@ -915,7 +1017,7 @@ class StageController extends Notifier<StageState> {
 
       // If LRCLIB already missed before stream resolution completed, fall back
       // to YouTube captions now that SubtitleCandidate URLs are available.
-      if ((state.currentTrack?.vocalCut ?? false) &&
+      if ((state.currentTrack?.lyricsEnabled ?? false) &&
           state.activeLyrics == null &&
           !state.isLoadingLyrics &&
           resolved.subtitles.isNotEmpty) {

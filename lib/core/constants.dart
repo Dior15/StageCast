@@ -38,6 +38,10 @@ const int kMaxSemitones = 6;
 const double kMinTempo = 0.75;
 const double kMaxTempo = 1.25;
 const double kTempoStep = 0.05;
+const double kMinVocalVolume = 0.0;
+const double kMaxVocalVolume = 1.0;
+const double kVocalVolumeStep = 0.10;
+const double kDefaultVocalCutVolume = 0.0;
 const int kMinAvSyncOffsetMs = -250;
 const int kMaxAvSyncOffsetMs = 250;
 const int kAvSyncOffsetStepMs = 25;
@@ -92,6 +96,13 @@ String formatSemitones(int semitones) {
 String formatKeyShort(int semitones) {
   if (semitones > 0) return '+$semitones';
   return '$semitones';
+}
+
+/// Formats a lead vocal volume level (`0.0`..`1.0`) as a percentage (e.g. `20%`).
+String formatVocalVolume(double volume) {
+  final int pct =
+      (volume.clamp(kMinVocalVolume, kMaxVocalVolume) * 100).round();
+  return '$pct%';
 }
 
 /// Formats a manual A/V sync offset in milliseconds (e.g. `+50 ms`, `-25 ms`).

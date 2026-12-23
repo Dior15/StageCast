@@ -72,6 +72,8 @@ class KaraokePlaybackState {
     this.videoHeight = 0,
     this.isMergedStream = false,
     this.vocalCutEnabled = false,
+    this.vocalVolume = kDefaultVocalCutVolume,
+    this.lyricsActive = false,
     this.avSyncOffsetMs = 0,
     this.errorMessage,
     this.errorCode,
@@ -89,6 +91,8 @@ class KaraokePlaybackState {
   final int videoHeight;
   final bool isMergedStream;
   final bool vocalCutEnabled;
+  final double vocalVolume;
+  final bool lyricsActive;
   final int avSyncOffsetMs;
   final String? errorMessage;
   final int? errorCode;
@@ -117,6 +121,10 @@ class KaraokePlaybackState {
       videoHeight: (map['videoHeight'] as num?)?.toInt() ?? 0,
       isMergedStream: map['isMergedStream'] as bool? ?? false,
       vocalCutEnabled: map['vocalCut'] as bool? ?? false,
+      vocalVolume: ((map['vocalVolume'] as num?)?.toDouble() ??
+              kDefaultVocalCutVolume)
+          .clamp(kMinVocalVolume, kMaxVocalVolume),
+      lyricsActive: map['lyricsActive'] as bool? ?? false,
       avSyncOffsetMs: ((map['avSyncOffsetMs'] as num?)?.toInt() ?? 0)
           .clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs),
       errorMessage: map['errorMessage'] as String?,
@@ -137,6 +145,8 @@ class KaraokePlaybackState {
     int? videoHeight,
     bool? isMergedStream,
     bool? vocalCutEnabled,
+    double? vocalVolume,
+    bool? lyricsActive,
     int? avSyncOffsetMs,
     String? errorMessage,
     int? errorCode,
@@ -155,6 +165,8 @@ class KaraokePlaybackState {
       videoHeight: videoHeight ?? this.videoHeight,
       isMergedStream: isMergedStream ?? this.isMergedStream,
       vocalCutEnabled: vocalCutEnabled ?? this.vocalCutEnabled,
+      vocalVolume: vocalVolume ?? this.vocalVolume,
+      lyricsActive: lyricsActive ?? this.lyricsActive,
       avSyncOffsetMs: avSyncOffsetMs ?? this.avSyncOffsetMs,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       errorCode: clearError ? null : (errorCode ?? this.errorCode),
@@ -228,12 +240,17 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     int? semitones,
     double? tempo,
     bool? vocalCut,
+    double? vocalVolume,
+    bool? lyricsActive,
     int startPositionMs = 0,
   }) async {
     final int clampedSemitones =
         (semitones ?? value.semitones).clamp(kMinSemitones, kMaxSemitones);
     final double clampedTempo = _clampAndRoundTempo(tempo ?? value.tempo);
     final bool resolvedVocalCut = vocalCut ?? value.vocalCutEnabled;
+    final double resolvedVocalVolume =
+        _clampAndRoundVocalVolume(vocalVolume ?? value.vocalVolume);
+    final bool resolvedLyricsActive = lyricsActive ?? value.lyricsActive;
     final String? normalizedAudio =
         (audioUrl != null && audioUrl.trim().isNotEmpty)
             ? audioUrl.trim()
@@ -246,6 +263,8 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
       'semitones': clampedSemitones,
       'tempo': clampedTempo,
       'vocalCut': resolvedVocalCut,
+      'vocalVolume': resolvedVocalVolume,
+      'lyricsActive': resolvedLyricsActive,
     };
     if (startPositionMs > 0) {
       args['startPositionMs'] = startPositionMs;
@@ -327,6 +346,31 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
     }
   }
 
+  Future<void> setVocalVolume(double volume) async {
+    final double clamped = _clampAndRoundVocalVolume(volume);
+    await _methodChannel.invokeMethod<void>(
+      'setVocalVolume',
+      <String, Object?>{'volume': clamped},
+    );
+    if (!_disposed) {
+      value = value.copyWith(vocalVolume: clamped);
+    }
+  }
+
+  Future<void> stepVocalVolume(double delta) {
+    return setVocalVolume(value.vocalVolume + delta);
+  }
+
+  Future<void> setLyricsActive(bool enabled) async {
+    await _methodChannel.invokeMethod<void>(
+      'setLyricsActive',
+      <String, Object?>{'enabled': enabled},
+    );
+    if (!_disposed) {
+      value = value.copyWith(lyricsActive: enabled);
+    }
+  }
+
   Future<void> setAvSyncOffset(int offsetMs) async {
     final int clamped =
         offsetMs.clamp(kMinAvSyncOffsetMs, kMaxAvSyncOffsetMs);
@@ -363,6 +407,11 @@ class KaraokePlayerController extends ValueNotifier<KaraokePlaybackState> {
 
   static double _clampAndRoundTempo(double tempo) {
     final double clamped = tempo.clamp(kMinTempo, kMaxTempo);
+    return (clamped * 100).round() / 100.0;
+  }
+
+  static double _clampAndRoundVocalVolume(double volume) {
+    final double clamped = volume.clamp(kMinVocalVolume, kMaxVocalVolume);
     return (clamped * 100).round() / 100.0;
   }
 

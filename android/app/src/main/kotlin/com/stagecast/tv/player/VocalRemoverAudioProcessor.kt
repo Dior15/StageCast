@@ -21,7 +21,9 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
 
     companion object {
         private const val CUTOFF_HZ = 150.0
-        private const val CENTER_CANCEL_GAIN = 0.70710678f // 1 / sqrt(2)
+        private const val SIDE_COMPENSATION_DELTA = 0.41421356f // sqrt(2) - 1
+        private const val SMOOTH_TIME_SEC = 0.005
+        private const val BYPASS_THRESHOLD = 0.999f
         private const val PCM16_MIN = -32768f
         private const val PCM16_MAX = 32767f
     }
@@ -29,8 +31,13 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var vocalCutEnabled: Boolean = false
 
+    @Volatile
+    var vocalVolume: Float = 0f
+
     private var lpAlpha: Float = 0f
+    private var smoothAlpha: Float = 0f
     private var lowPassState: Float = 0f
+    private var smoothedVocalVolume: Float = 0f
     private var wasEnabled: Boolean = false
 
     override fun onConfigure(
@@ -45,7 +52,9 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
         }
 
         lpAlpha = (1.0 - exp(-2.0 * PI * CUTOFF_HZ / inputAudioFormat.sampleRate)).toFloat()
+        smoothAlpha = (1.0 - exp(-1.0 / (SMOOTH_TIME_SEC * inputAudioFormat.sampleRate))).toFloat()
         lowPassState = 0f
+        smoothedVocalVolume = 0f
         wasEnabled = false
         return inputAudioFormat
     }
@@ -57,9 +66,10 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
         }
 
         val enabled = vocalCutEnabled
+        val targetVol = vocalVolume.coerceIn(0f, 1f)
         val output = replaceOutputBuffer(remaining)
 
-        if (!enabled) {
+        if (!enabled || targetVol >= BYPASS_THRESHOLD) {
             if (wasEnabled) {
                 lowPassState = 0f
                 wasEnabled = false
@@ -71,6 +81,7 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
 
         if (!wasEnabled) {
             lowPassState = 0f
+            smoothedVocalVolume = targetVol
             wasEnabled = true
         }
 
@@ -78,20 +89,31 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
             val left = inputBuffer.short.toFloat()
             val right = inputBuffer.short.toFloat()
 
-            // Cancel center-panned lead vocals via out-of-phase (L - R) * 0.707.
-            val diff = (left - right) * CENTER_CANCEL_GAIN
+            val mid = (left + right) * 0.5f
+            val side = (left - right) * 0.5f
 
             // Preserve centered low-end (kick/bass) below ~150 Hz via single-pole LPF.
-            val mono = (left + right) * 0.5f
-            lowPassState += lpAlpha * (mono - lowPassState)
+            lowPassState += lpAlpha * (mid - lowPassState)
+            val midHigh = mid - lowPassState
 
-            val sample = (diff + lowPassState)
+            // Smooth vocal attenuation transitions (~5 ms) to avoid zipper noise.
+            smoothedVocalVolume += smoothAlpha * (targetVol - smoothedVocalVolume)
+            val v = smoothedVocalVolume
+            val sideGain = 1.0f + SIDE_COMPENSATION_DELTA * (1.0f - v)
+            val midOut = lowPassState + midHigh * v
+            val scaledSide = side * sideGain
+
+            val outLeft = (midOut + scaledSide)
+                .coerceIn(PCM16_MIN, PCM16_MAX)
+                .toInt()
+                .toShort()
+            val outRight = (midOut - scaledSide)
                 .coerceIn(PCM16_MIN, PCM16_MAX)
                 .toInt()
                 .toShort()
 
-            output.putShort(sample)
-            output.putShort(sample)
+            output.putShort(outLeft)
+            output.putShort(outRight)
         }
 
         if (inputBuffer.hasRemaining()) {
@@ -103,12 +125,15 @@ class VocalRemoverAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         lowPassState = 0f
+        smoothedVocalVolume = 0f
         wasEnabled = false
     }
 
     override fun onReset() {
         lowPassState = 0f
+        smoothedVocalVolume = 0f
         wasEnabled = false
         lpAlpha = 0f
+        smoothAlpha = 0f
     }
 }

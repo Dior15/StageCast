@@ -147,6 +147,10 @@ abstract class StreamExtractorRepository {
 }
 
 final RegExp _karaokeWordPattern = RegExp(r'\bkaraoke\b', caseSensitive: false);
+final RegExp _nonKaraokeVariantPattern = RegExp(
+  r'\b(audio|music\s+video|official\s+video|lyric\s+video|lyrics|karaoke|instrumental|visualizer|mv)\b',
+  caseSensitive: false,
+);
 
 /// Converts an extraction/playback exception into a short, user-facing TV message
 /// while logging unexpected raw errors for diagnostics.
@@ -179,7 +183,8 @@ bool hasValidStreamUrl(String rawUrl) {
   return (scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty;
 }
 
-/// Normalizes a search query and optionally appends `karaoke`.
+/// Normalizes a search query and appends `karaoke` when [karaokeOnly] is true,
+/// or `official audio` when false (unless an explicit variant is already present).
 @visibleForTesting
 String buildYoutubeSearchQuery(
   String rawQuery, {
@@ -187,10 +192,12 @@ String buildYoutubeSearchQuery(
 }) {
   final String trimmed = rawQuery.trim();
   if (trimmed.isEmpty) return '';
-  if (karaokeOnly && !_karaokeWordPattern.hasMatch(trimmed)) {
-    return '$trimmed karaoke';
+  if (karaokeOnly) {
+    return _karaokeWordPattern.hasMatch(trimmed) ? trimmed : '$trimmed karaoke';
   }
-  return trimmed;
+  return _nonKaraokeVariantPattern.hasMatch(trimmed)
+      ? trimmed
+      : '$trimmed official audio';
 }
 
 /// Returns hardware-decode codec priority for 4K Google TV dongles:
@@ -549,8 +556,43 @@ class RetryingStreamExtractor implements StreamExtractorRepository {
     String query, {
     bool karaokeOnly = true,
     int limit = 20,
-  }) {
-    return inner.search(query, karaokeOnly: karaokeOnly, limit: limit);
+  }) async {
+    final int attempts = maxAttempts < 1 ? 1 : maxAttempts;
+    Object? lastError;
+    StackTrace? lastStackTrace;
+
+    for (int attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        return await inner.search(
+          query,
+          karaokeOnly: karaokeOnly,
+          limit: limit,
+        );
+      } catch (e, st) {
+        lastError = e;
+        lastStackTrace = st;
+        if (attempt >= attempts || !_isRetryableError(e)) {
+          throw StreamExtractionException(
+            toUserFacingErrorMessage(
+              e,
+              fallback: 'YouTube search failed. Please try again.',
+              stackTrace: st,
+            ),
+          );
+        }
+        if (retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay);
+        }
+      }
+    }
+
+    throw StreamExtractionException(
+      toUserFacingErrorMessage(
+        lastError ?? const StreamExtractionException('YouTube search failed.'),
+        fallback: 'YouTube search failed. Please try again.',
+        stackTrace: lastStackTrace,
+      ),
+    );
   }
 
   @override

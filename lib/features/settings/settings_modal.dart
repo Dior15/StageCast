@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants.dart';
 import '../../core/stage_theme.dart';
+import '../../core/tv_dialog.dart';
 import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
 import '../../core/tv_keycap_hint.dart';
@@ -25,12 +26,10 @@ class SettingsModal extends ConsumerStatefulWidget {
   const SettingsModal({
     super.key,
     required this.onClose,
-    required this.onToast,
     this.initialCategory = SettingsCategory.appearance,
   });
 
   final VoidCallback onClose;
-  final void Function(String message) onToast;
   final SettingsCategory initialCategory;
 
   @override
@@ -92,7 +91,7 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
     bool destructive = false,
   }) async {
     final StageTheme theme = StageTheme.of(context);
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showInstantTvDialog<bool>(
       context: context,
       barrierColor: const Color(0xBD000000),
       builder: (BuildContext dialogContext) {
@@ -277,7 +276,7 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                     // Right scrollable pane
                     Expanded(
                       child: Container(
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(1.5),
                         decoration: BoxDecoration(
                           color: theme.hudSurfaceElevated,
                           borderRadius: BorderRadius.circular(16),
@@ -286,43 +285,50 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                             width: 1.2,
                           ),
                         ),
-                        child: Focus(
-                          skipTraversal: true,
-                          canRequestFocus: false,
-                          onKeyEvent: (FocusNode node, KeyEvent event) {
-                            if (event is! KeyDownEvent &&
-                                event is! KeyRepeatEvent) {
-                              return KeyEventResult.ignored;
-                            }
-                            if (event.logicalKey ==
-                                LogicalKeyboardKey.arrowLeft) {
-                              final bool moved = FocusManager
-                                      .instance.primaryFocus
-                                      ?.focusInDirection(
-                                        TraversalDirection.left,
-                                      ) ??
-                                  false;
-                              if (!moved) {
-                                _focusNodeIfAttached(
-                                  _categoryFocusNodes[_activeCategory],
-                                );
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(14.5),
+                          child: Focus(
+                            skipTraversal: true,
+                            canRequestFocus: false,
+                            onKeyEvent: (FocusNode node, KeyEvent event) {
+                              if (event is! KeyDownEvent &&
+                                  event is! KeyRepeatEvent) {
+                                return KeyEventResult.ignored;
                               }
-                              return KeyEventResult.handled;
-                            }
-                            return KeyEventResult.ignored;
-                          },
-                          child: SingleChildScrollView(
-                            key: ValueKey<SettingsCategory>(_activeCategory),
-                            child: switch (_activeCategory) {
-                              SettingsCategory.appearance =>
-                                _buildAppearancePane(theme, settings),
-                              SettingsCategory.remote =>
-                                _buildRemotePane(theme, settings, serverInfo),
-                              SettingsCategory.playback =>
-                                _buildPlaybackPane(theme, settings),
-                              SettingsCategory.data =>
-                                _buildDataPane(theme, settings),
+                              if (event.logicalKey ==
+                                  LogicalKeyboardKey.arrowLeft) {
+                                final bool moved = FocusManager
+                                        .instance.primaryFocus
+                                        ?.focusInDirection(
+                                          TraversalDirection.left,
+                                        ) ??
+                                    false;
+                                if (!moved) {
+                                  _focusNodeIfAttached(
+                                    _categoryFocusNodes[_activeCategory],
+                                  );
+                                }
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
                             },
+                            child: SingleChildScrollView(
+                              key: ValueKey<SettingsCategory>(_activeCategory),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 16,
+                              ),
+                              child: switch (_activeCategory) {
+                                SettingsCategory.appearance =>
+                                  _buildAppearancePane(theme, settings),
+                                SettingsCategory.remote =>
+                                  _buildRemotePane(theme, settings, serverInfo),
+                                SettingsCategory.playback =>
+                                  _buildPlaybackPane(theme, settings),
+                                SettingsCategory.data =>
+                                  _buildDataPane(theme, settings),
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -464,7 +470,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 focusNode: _rightPaneFirstFocusNode,
                 onPressed: () {
                   unawaited(controller.setTheme(StageThemeId.midnightLounge));
-                  widget.onToast('Theme: Midnight Lounge');
                 },
               ),
             ),
@@ -475,7 +480,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 selected: settings.themeId == StageThemeId.goldenStage,
                 onPressed: () {
                   unawaited(controller.setTheme(StageThemeId.goldenStage));
-                  widget.onToast('Theme: Golden Stage');
                 },
               ),
             ),
@@ -490,7 +494,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 selected: settings.themeId == StageThemeId.neonClub,
                 onPressed: () {
                   unawaited(controller.setTheme(StageThemeId.neonClub));
-                  widget.onToast('Theme: Neon Club');
                 },
               ),
             ),
@@ -501,7 +504,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 selected: settings.themeId == StageThemeId.daylightStudio,
                 onPressed: () {
                   unawaited(controller.setTheme(StageThemeId.daylightStudio));
-                  widget.onToast('Theme: Daylight Studio');
                 },
               ),
             ),
@@ -539,7 +541,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 onIncrement: () => unawaited(controller.stepUiScale(1)),
                 onReset: () {
                   unawaited(controller.setUiScale(1.0));
-                  widget.onToast('UI Scale: 100%');
                 },
               ),
             ],
@@ -630,7 +631,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 onIncrement: () => unawaited(controller.stepLyricsTextScale(1)),
                 onReset: () {
                   unawaited(controller.setLyricsTextScale(1.0));
-                  widget.onToast('Lyrics Size: 100%');
                 },
               ),
             ],
@@ -672,7 +672,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                       LyricsHighlightMode.sweep,
                     ),
                   );
-                  widget.onToast('Lyrics Highlight: Karaoke Sweep');
                 },
               ),
             ],
@@ -705,7 +704,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 onIncrement: () => unawaited(controller.stepHudAutoHide(1)),
                 onReset: () {
                   unawaited(controller.setHudAutoHideSeconds(3));
-                  widget.onToast('HUD Auto-Hide: 3s');
                 },
               ),
             ],
@@ -741,11 +739,7 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
               : 'Stopped for Solo TV mode. Saves port & background sockets.',
           enabled: serverOn,
           onPressed: () async {
-            final bool next = !serverOn;
-            await controller.setRemoteServerEnabled(next);
-            widget.onToast(
-              next ? 'Phone Remote Server: ON' : 'Phone Remote Server: OFF',
-            );
+            await controller.setRemoteServerEnabled(!serverOn);
           },
         ),
         const SizedBox(height: 12),
@@ -824,7 +818,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                         await ref
                             .read(localRemoteServerProvider)
                             .refreshLanIp();
-                        widget.onToast('LAN IP refreshed');
                       }
                     : null,
               ),
@@ -860,7 +853,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                     unawaited(controller.stepRemoteServerPort(1)),
                 onReset: () {
                   unawaited(controller.setRemoteServerPort(kRemoteServerPort));
-                  widget.onToast('Server Port: $kRemoteServerPort');
                 },
               ),
             ],
@@ -874,11 +866,7 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
           subtitle: 'Show compact QR code in top-right during playback.',
           enabled: settings.showCornerQrBadge,
           onPressed: () async {
-            final bool next = !settings.showCornerQrBadge;
-            await controller.setShowCornerQrBadge(next);
-            widget.onToast(
-              next ? 'Corner QR badge: ON' : 'Corner QR badge: OFF',
-            );
+            await controller.setShowCornerQrBadge(!settings.showCornerQrBadge);
           },
         ),
       ],
@@ -896,14 +884,11 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
           icon: Icons.mic_rounded,
           title: 'Default Karaoke Search Filter',
           subtitle:
-              'Auto-append "karaoke" to YouTube queries by default.',
+              'Auto-append "karaoke" by default (OFF uses "official audio").',
           enabled: settings.defaultKaraokeSearch,
           onPressed: () async {
-            final bool next = !settings.defaultKaraokeSearch;
-            await controller.setDefaultKaraokeSearch(next);
-            widget.onToast(
-              next ? 'Karaoke filter default: ON' : 'Karaoke filter default: OFF',
-            );
+            await controller
+                .setDefaultKaraokeSearch(!settings.defaultKaraokeSearch);
           },
         ),
         const SizedBox(height: 10),
@@ -914,11 +899,8 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
               'Start a 5s UP NEXT countdown after sustained end silence.',
           enabled: settings.smartOutroSkipEnabled,
           onPressed: () async {
-            final bool next = !settings.smartOutroSkipEnabled;
-            await controller.setSmartOutroSkipEnabled(next);
-            widget.onToast(
-              next ? 'Smart Outro Skip: ON' : 'Smart Outro Skip: OFF',
-            );
+            await controller
+                .setSmartOutroSkipEnabled(!settings.smartOutroSkipEnabled);
           },
         ),
         const SizedBox(height: 10),
@@ -929,11 +911,8 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
               'Resolve queue[0] at 80% progress for instant transitions.',
           enabled: settings.preloadNextTrackEnabled,
           onPressed: () async {
-            final bool next = !settings.preloadNextTrackEnabled;
-            await controller.setPreloadNextTrackEnabled(next);
-            widget.onToast(
-              next ? 'Next-track preload: ON' : 'Next-track preload: OFF',
-            );
+            await controller
+                .setPreloadNextTrackEnabled(!settings.preloadNextTrackEnabled);
           },
         ),
         const SizedBox(height: 10),
@@ -970,7 +949,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                 ),
                 onReset: () {
                   unawaited(controller.setDefaultAvSyncOffsetMs(0));
-                  widget.onToast('A/V Sync: 0 ms');
                 },
               ),
             ],
@@ -983,11 +961,7 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
           subtitle: 'Prevent TV screensaver while StageCast is open.',
           enabled: settings.keepScreenAwake,
           onPressed: () async {
-            final bool next = !settings.keepScreenAwake;
-            await controller.setKeepScreenAwake(next);
-            widget.onToast(
-              next ? 'Keep Screen Awake: ON' : 'Keep Screen Awake: OFF',
-            );
+            await controller.setKeepScreenAwake(!settings.keepScreenAwake);
           },
         ),
       ],
@@ -1017,7 +991,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
                   );
                   if (!ok || !mounted) return;
                   ref.read(stageControllerProvider.notifier).clearQueue();
-                  widget.onToast('Queue cleared');
                 }
               : null,
         ),
@@ -1040,7 +1013,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
             await ref
                 .read(stageControllerProvider.notifier)
                 .clearSingerHistory();
-            widget.onToast('Singer history cleared');
           },
         ),
         const SizedBox(height: 10),
@@ -1061,7 +1033,6 @@ class _SettingsModalState extends ConsumerState<SettingsModal> {
             );
             if (!ok || !mounted) return;
             await ref.read(appSettingsProvider.notifier).resetToDefaults();
-            widget.onToast('Settings reset to defaults');
           },
         ),
         const SizedBox(height: 12),
@@ -1132,7 +1103,7 @@ class _SettingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),

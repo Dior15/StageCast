@@ -8,6 +8,7 @@ import '../../core/tv_focus_button.dart';
 import '../../core/tv_focus_card.dart';
 import '../../data/youtube/stream_extractor.dart';
 import '../queue/queue_controller.dart';
+import '../stage/track_action_dialog.dart';
 import 'search_controller.dart';
 
 const List<String> _kSuggestedSearches = <String>[
@@ -19,8 +20,6 @@ const List<String> _kSuggestedSearches = <String>[
   'I Want It That Way',
 ];
 
-enum _TrackPickAction { playNow, addToQueue, playNext }
-
 /// Full-screen D-pad navigable TV YouTube search modal with voice-to-text
 /// TextField support, karaoke toggle (ON by default), 10-foot readable 2-row
 /// horizontal card grid, and vertical TV action dialog.
@@ -28,12 +27,10 @@ class TvSearchModal extends ConsumerStatefulWidget {
   const TvSearchModal({
     super.key,
     required this.onClose,
-    required this.onToast,
     this.initialQuery,
   });
 
   final VoidCallback onClose;
-  final void Function(String message) onToast;
   final String? initialQuery;
 
   @override
@@ -58,6 +55,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       FocusNode(debugLabel: 'TvSearchRetry');
   bool _fieldFocused = false;
   bool _autoFocusFirstResultOnLoad = false;
+  bool _isShowingTrackDialog = false;
 
   @override
   void initState() {
@@ -119,140 +117,19 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
   }
 
   Future<void> _onTrackSelected(YoutubeTrack track) async {
-    final StageTheme theme = StageTheme.of(context);
+    if (_isShowingTrackDialog) return;
     final bool isIdle = ref.read(stageControllerProvider).isIdle;
-
-    final _TrackPickAction? action = await showDialog<_TrackPickAction>(
-      context: context,
-      barrierColor: const Color(0xBD000000),
-      builder: (BuildContext dialogContext) {
-        return Theme(
-          data: theme.toThemeData(),
-          child: Dialog(
-            backgroundColor: theme.hudSurfaceElevated,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
-            ),
-            child: SizedBox(
-              width: 420,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: SizedBox(
-                            width: 108,
-                            height: 61,
-                            child: Image.network(
-                              track.thumbnailUrl,
-                              cacheWidth: kThumbnailCacheWidth,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => ColoredBox(
-                                color: theme.thumbnailFallbackColor,
-                                child: Icon(
-                                  Icons.music_note_rounded,
-                                  color: theme.textMuted,
-                                  size: 24,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                track.title,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.textPrimary,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.2,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${track.channelName}  •  ${formatDurationSec(track.durationSec)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.textSecondary,
-                                  fontSize: 12.5,
-                                  fontFeatures: const <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    TvFocusButton(
-                      label: 'Play Now',
-                      subtitle: 'Start immediately on the TV stage',
-                      icon: Icons.play_arrow_rounded,
-                      variant: isIdle
-                          ? TvButtonVariant.primary
-                          : TvButtonVariant.secondary,
-                      autofocus: isIdle,
-                      selected: isIdle,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext)
-                          .pop(_TrackPickAction.playNow),
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Add to Queue',
-                      subtitle: 'Place at the end of Up Next',
-                      icon: Icons.queue_music_rounded,
-                      variant: !isIdle
-                          ? TvButtonVariant.primary
-                          : TvButtonVariant.secondary,
-                      autofocus: !isIdle,
-                      selected: !isIdle,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext)
-                          .pop(_TrackPickAction.addToQueue),
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Play Next',
-                      subtitle: 'Sing right after the current track',
-                      icon: Icons.playlist_play_rounded,
-                      variant: TvButtonVariant.secondary,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext)
-                          .pop(_TrackPickAction.playNext),
-                    ),
-                    const SizedBox(height: 8),
-                    TvFocusButton(
-                      label: 'Cancel',
-                      variant: TvButtonVariant.subtle,
-                      compact: true,
-                      expand: true,
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
+    final TrackPickAction? action;
+    _isShowingTrackDialog = true;
+    try {
+      action = await showTrackActionDialog(
+        context,
+        track: track,
+        isIdle: isIdle,
+      );
+    } finally {
+      _isShowingTrackDialog = false;
+    }
 
     if (!mounted || action == null) return;
 
@@ -260,25 +137,18 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
         ref.read(stageControllerProvider.notifier);
 
     switch (action) {
-      case _TrackPickAction.playNow:
-        widget.onToast('Loading ${track.title}');
+      case TrackPickAction.playNow:
         widget.onClose();
         await stageController.playNow(track);
-      case _TrackPickAction.addToQueue:
+      case TrackPickAction.addToQueue:
         final bool wasIdle = ref.read(stageControllerProvider).isIdle;
         await stageController.enqueue(track);
-        widget.onToast(
-          wasIdle ? 'Loading ${track.title}' : 'Added to queue',
-        );
         if (wasIdle && mounted) {
           widget.onClose();
         }
-      case _TrackPickAction.playNext:
+      case TrackPickAction.playNext:
         final bool wasIdle = ref.read(stageControllerProvider).isIdle;
         await stageController.playNext(track);
-        widget.onToast(
-          wasIdle ? 'Loading ${track.title}' : 'Queued next',
-        );
         if (wasIdle && mounted) {
           widget.onClose();
         }
@@ -443,7 +313,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     child: Text(
                       searchState.karaokeOnly
                           ? 'Auto-appending "karaoke"  •  D-pad to browse  •  BACK to close'
-                          : 'Searching all YouTube tracks  •  D-pad to browse  •  BACK to close',
+                          : 'Auto-appending "official audio"  •  D-pad to browse  •  BACK to close',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: theme.textMuted, fontSize: 12.5),
@@ -632,7 +502,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     return GridView.builder(
       scrollDirection: Axis.horizontal,
       cacheExtent: 1200,
-      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
         mainAxisSpacing: 14,

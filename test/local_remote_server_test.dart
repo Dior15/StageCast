@@ -401,7 +401,7 @@ void main() {
             0.95,
       );
 
-      // 5. TOGGLE_VOCAL_CUT (wired to native setVocalCut + LRCLIB lyrics)
+      // 5. TOGGLE_VOCAL_CUT (audio only — does NOT enable lyrics)
       ws.sink.add(
         jsonEncode(<String, Object?>{
           'type': 'TOGGLE_VOCAL_CUT',
@@ -413,13 +413,67 @@ void main() {
         (Map<String, Object?> p) {
           final Map<String, dynamic> track =
               p['currentTrack'] as Map<String, dynamic>;
-          return track['vocalCut'] == true && track['lyricsAvailable'] == true;
+          return track['vocalCut'] == true &&
+              track['vocalVolume'] == 0.0 &&
+              track['lyricsEnabled'] == false &&
+              track['lyricsAvailable'] == false;
         },
       );
       expect(
         playerCalls.any(
           (MethodCall c) =>
               c.method == 'setVocalCut' &&
+              (c.arguments as Map<Object?, Object?>)['enabled'] == true,
+        ),
+        isTrue,
+      );
+
+      // 5b. SET_VOCAL_VOLUME (slight lead vocals at 25%)
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'SET_VOCAL_VOLUME',
+          'payload': <String, Object?>{'vocalVolume': 0.25},
+        }),
+      );
+      await waitForSync(
+        iterator,
+        (Map<String, Object?> p) {
+          final Map<String, dynamic> track =
+              p['currentTrack'] as Map<String, dynamic>;
+          return track['vocalCut'] == true && track['vocalVolume'] == 0.25;
+        },
+      );
+      expect(
+        playerCalls.any(
+          (MethodCall c) =>
+              c.method == 'setVocalVolume' &&
+              ((c.arguments as Map<Object?, Object?>)['volume'] as double) ==
+                  0.25,
+        ),
+        isTrue,
+      );
+
+      // 5c. TOGGLE_LYRICS (independent of Vocal Cut)
+      ws.sink.add(
+        jsonEncode(<String, Object?>{
+          'type': 'TOGGLE_LYRICS',
+          'payload': <String, Object?>{'enabled': true},
+        }),
+      );
+      await waitForSync(
+        iterator,
+        (Map<String, Object?> p) {
+          final Map<String, dynamic> track =
+              p['currentTrack'] as Map<String, dynamic>;
+          return track['lyricsEnabled'] == true &&
+              track['lyricsAvailable'] == true &&
+              track['vocalCut'] == true;
+        },
+      );
+      expect(
+        playerCalls.any(
+          (MethodCall c) =>
+              c.method == 'setLyricsActive' &&
               (c.arguments as Map<Object?, Object?>)['enabled'] == true,
         ),
         isTrue,

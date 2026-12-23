@@ -88,25 +88,6 @@ class _TvFocusCardState extends State<TvFocusCard> {
             ? (widget.accentColor ?? theme.selectedBorder)
             : theme.hudBorder;
 
-    Widget content = widget.child;
-    if (widget.accentColor != null) {
-      content = Stack(
-        fit: StackFit.passthrough,
-        children: <Widget>[
-          content,
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: Container(
-              height: 3.0,
-              color: widget.accentColor,
-            ),
-          ),
-        ],
-      );
-    }
-
     return FocusableActionDetector(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -166,7 +147,7 @@ class _TvFocusCardState extends State<TvFocusCard> {
               ),
               child: Padding(
                 padding: _resolvePadding(_isFocused),
-                child: content,
+                child: widget.child,
               ),
             ),
           ),

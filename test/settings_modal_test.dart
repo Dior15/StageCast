@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stagecast/core/stage_theme.dart';
+import 'package:stagecast/core/tv_focus_card.dart';
 import 'package:stagecast/core/tv_ui_scale_box.dart';
 import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
@@ -376,13 +377,13 @@ void main() {
             thumbnailUrl: 'https://example.invalid/thumb1.jpg',
           ),
         );
-    await container.read(stageControllerProvider.notifier).setVocalCut(true);
+    await container.read(stageControllerProvider.notifier).setLyricsEnabled(true);
     player.value = const KaraokePlaybackState(
       status: KaraokePlaybackStatus.playing,
       isPlaying: true,
       positionMs: 0,
       durationMs: 354000,
-      vocalCutEnabled: true,
+      lyricsActive: true,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -576,6 +577,117 @@ void main() {
     );
     expect(find.text('Line Only'), findsWidgets);
     expect(tester.takeException(), isNull);
+    assertNoBlurOrOpacity();
+  });
+
+  testWidgets(
+      'Settings cards scale unclipped at 1.0x and 0.85x UI scale and selected theme card has no top accent bar',
+      (WidgetTester tester) async {
+    final ProviderContainer container = await pumpStage(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+
+    for (final double scale in <double>[1.0, 0.85]) {
+      await container.read(appSettingsProvider.notifier).setUiScale(scale);
+      await tester.pump();
+
+      // Switch to Appearance if needed and focus Midnight Lounge theme card.
+      await tester.tap(find.text('Appearance'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+
+      final Finder scrollFinder = find.descendant(
+        of: find.byType(SettingsModal),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final RenderBox scrollBox = tester.renderObject<RenderBox>(scrollFinder);
+      final Rect viewportRect = MatrixUtils.transformRect(
+        scrollBox.getTransformTo(null),
+        Offset.zero & scrollBox.size,
+      );
+
+      final Finder midnightCard = find.ancestor(
+        of: find.text('Midnight Lounge'),
+        matching: find.byType(TvFocusCard),
+      );
+      final RenderBox midnightBox = tester.renderObject<RenderBox>(
+        find
+            .descendant(
+              of: midnightCard,
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final Rect midnightRect = MatrixUtils.transformRect(
+        midnightBox.getTransformTo(null),
+        Offset.zero & midnightBox.size,
+      );
+
+      expect(midnightRect.left, greaterThanOrEqualTo(viewportRect.left));
+      expect(midnightRect.top, greaterThanOrEqualTo(viewportRect.top));
+      expect(midnightRect.right, lessThanOrEqualTo(viewportRect.right));
+      expect(midnightRect.bottom, lessThanOrEqualTo(viewportRect.bottom));
+
+      // No interior Positioned accent bar on the selected theme card.
+      expect(
+        find.descendant(
+          of: midnightCard,
+          matching: find.byType(Positioned),
+        ),
+        findsNothing,
+      );
+
+      if (scale == 0.85) {
+        // Also check full-width toggle card in Phone Remote at 0.85x scale.
+        await tester.tap(find.text('Phone Remote'));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+
+        final Finder remoteScroll = find.descendant(
+          of: find.byType(SettingsModal),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final RenderBox remoteScrollBox =
+            tester.renderObject<RenderBox>(remoteScroll);
+        final Rect remoteViewportRect = MatrixUtils.transformRect(
+          remoteScrollBox.getTransformTo(null),
+          Offset.zero & remoteScrollBox.size,
+        );
+
+        final Finder toggleCard = find.ancestor(
+          of: find.text('Phone Remote Web Server'),
+          matching: find.byType(TvFocusCard),
+        );
+        final RenderBox toggleBox = tester.renderObject<RenderBox>(
+          find
+              .descendant(
+                of: toggleCard,
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        final Rect toggleRect = MatrixUtils.transformRect(
+          toggleBox.getTransformTo(null),
+          Offset.zero & toggleBox.size,
+        );
+
+        expect(toggleRect.left, greaterThanOrEqualTo(remoteViewportRect.left));
+        expect(toggleRect.top, greaterThanOrEqualTo(remoteViewportRect.top));
+        expect(
+          toggleRect.right,
+          lessThanOrEqualTo(remoteViewportRect.right),
+        );
+        expect(
+          toggleRect.bottom,
+          lessThanOrEqualTo(remoteViewportRect.bottom),
+        );
+      }
+    }
+
     assertNoBlurOrOpacity();
   });
 }

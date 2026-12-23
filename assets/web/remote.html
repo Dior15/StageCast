@@ -1053,9 +1053,27 @@
           </div>
         </div>
 
+        <div class="dsp-block">
+          <div class="dsp-head">
+            <span class="dsp-name">Lead Vocals</span>
+            <span id="vocal-vol-value" class="dsp-value">100% (OFF)</span>
+          </div>
+          <input id="vocal-vol-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Lead vocal volume percentage">
+          <div class="stepper-row">
+            <button type="button" id="vocal-vol-down">-10%</button>
+            <button type="button" id="vocal-vol-cut">0% Cut</button>
+            <button type="button" id="vocal-vol-up">+10%</button>
+          </div>
+        </div>
+
         <button type="button" id="btn-vocal-cut" class="vocal-cut-btn" aria-pressed="false">
           <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
           <span id="vocal-cut-label">Vocal Cut: OFF</span>
+        </button>
+
+        <button type="button" id="btn-lyrics" class="vocal-cut-btn" aria-pressed="false">
+          <svg class="svg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" x2="12" y1="12" y2="12"/><line x1="15" x2="18" y1="12" y2="12"/><line x1="6" x2="9" y1="15.5" y2="15.5"/><line x1="12" x2="18" y1="15.5" y2="15.5"/></svg>
+          <span id="lyrics-label">Lyrics: OFF</span>
         </button>
       </div>
 
@@ -1185,8 +1203,15 @@
         tempoDown: document.getElementById('tempo-down'),
         tempoReset: document.getElementById('tempo-reset'),
         tempoUp: document.getElementById('tempo-up'),
+        vocalVolValue: document.getElementById('vocal-vol-value'),
+        vocalVolSlider: document.getElementById('vocal-vol-slider'),
+        vocalVolDown: document.getElementById('vocal-vol-down'),
+        vocalVolCut: document.getElementById('vocal-vol-cut'),
+        vocalVolUp: document.getElementById('vocal-vol-up'),
         btnVocalCut: document.getElementById('btn-vocal-cut'),
         vocalCutLabel: document.getElementById('vocal-cut-label'),
+        btnLyrics: document.getElementById('btn-lyrics'),
+        lyricsLabel: document.getElementById('lyrics-label'),
         searchForm: document.getElementById('search-form'),
         searchInput: document.getElementById('search-input'),
         searchClear: document.getElementById('search-clear'),
@@ -1473,15 +1498,26 @@
         var semitones = track ? clamp(Math.round(Number(track.semitoneOffset) || 0), -6, 6) : 0;
         var tempo = track ? clamp(Math.round((Number(track.tempoMultiplier) || 1) * 100) / 100, 0.75, 1.25) : 1.0;
         var vocalCut = Boolean(track && track.vocalCut);
+        var vocalVolPct = track && typeof track.vocalVolume === 'number'
+          ? clamp(Math.round(track.vocalVolume * 100), 0, 100)
+          : (vocalCut ? 0 : 100);
+        var lyricsEnabled = Boolean(track && track.lyricsEnabled);
 
         els.pitchValue.textContent = formatSemitones(semitones);
         els.pitchSlider.value = String(semitones);
         els.tempoValue.textContent = tempo.toFixed(2) + 'x';
         els.tempoSlider.value = tempo.toFixed(2);
 
+        els.vocalVolValue.textContent = vocalCut ? (vocalVolPct + '%') : '100% (OFF)';
+        els.vocalVolSlider.value = String(vocalCut ? vocalVolPct : 100);
+
         els.vocalCutLabel.textContent = 'Vocal Cut: ' + (vocalCut ? 'ON' : 'OFF');
         els.btnVocalCut.setAttribute('aria-pressed', vocalCut ? 'true' : 'false');
         els.btnVocalCut.classList.toggle('btn-active', vocalCut);
+
+        els.lyricsLabel.textContent = 'Lyrics: ' + (lyricsEnabled ? 'ON' : 'OFF');
+        els.btnLyrics.setAttribute('aria-pressed', lyricsEnabled ? 'true' : 'false');
+        els.btnLyrics.classList.toggle('btn-soft-primary', lyricsEnabled);
 
         var qLen = state.queue.length;
         els.queueBadge.textContent = String(qLen);
@@ -1550,12 +1586,44 @@
       els.tempoReset.addEventListener('click', function () { sendTempo(1.0); });
       els.tempoUp.addEventListener('click', function () { sendTempo(Number(els.tempoSlider.value) + 0.05); });
 
+      // Lead vocal volume handlers
+      function sendVocalVolumePct(pctVal) {
+        var clamped = clamp(Math.round(pctVal), 0, 100);
+        els.vocalVolValue.textContent = clamped >= 100 ? '100% (OFF)' : (clamped + '%');
+        els.vocalVolSlider.value = String(clamped);
+        sendCommand('SET_VOCAL_VOLUME', { vocalVolume: clamped / 100 });
+      }
+      els.vocalVolSlider.addEventListener('input', function () {
+        var pct = clamp(Math.round(Number(els.vocalVolSlider.value)), 0, 100);
+        els.vocalVolValue.textContent = pct >= 100 ? '100% (OFF)' : (pct + '%');
+      });
+      els.vocalVolSlider.addEventListener('change', function () {
+        sendVocalVolumePct(Number(els.vocalVolSlider.value));
+      });
+      els.vocalVolDown.addEventListener('click', function () {
+        sendVocalVolumePct(Number(els.vocalVolSlider.value) - 10);
+      });
+      els.vocalVolCut.addEventListener('click', function () {
+        sendVocalVolumePct(0);
+      });
+      els.vocalVolUp.addEventListener('click', function () {
+        sendVocalVolumePct(Number(els.vocalVolSlider.value) + 10);
+      });
+
       // Vocal Cut toggle
       els.btnVocalCut.addEventListener('click', function () {
         var current = els.btnVocalCut.getAttribute('aria-pressed') === 'true';
         var next = !current;
         sendCommand('TOGGLE_VOCAL_CUT', { enabled: next });
         showToast('Vocal Cut: ' + (next ? 'ON' : 'OFF'));
+      });
+
+      // Independent Lyrics toggle
+      els.btnLyrics.addEventListener('click', function () {
+        var current = els.btnLyrics.getAttribute('aria-pressed') === 'true';
+        var next = !current;
+        sendCommand('TOGGLE_LYRICS', { enabled: next });
+        showToast('Lyrics: ' + (next ? 'ON' : 'OFF'));
       });
 
       // SFX buttons

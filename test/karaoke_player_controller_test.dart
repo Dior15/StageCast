@@ -39,6 +39,8 @@ void main() {
           'videoHeight': 1080,
           'isMergedStream': true,
           'vocalCut': true,
+          'vocalVolume': 0.25,
+          'lyricsActive': true,
           'avSyncOffsetMs': 50,
           'errorMessage': null,
           'errorCode': 2004,
@@ -57,6 +59,8 @@ void main() {
       expect(state.videoHeight, 1080);
       expect(state.isMergedStream, isTrue);
       expect(state.vocalCutEnabled, isTrue);
+      expect(state.vocalVolume, closeTo(0.25, 1e-6));
+      expect(state.lyricsActive, isTrue);
       expect(state.avSyncOffsetMs, 50);
       expect(state.errorMessage, isNull);
       expect(state.errorCode, 2004);
@@ -150,6 +154,8 @@ void main() {
         'semitones': 0,
         'tempo': 1.0,
         'vocalCut': false,
+        'vocalVolume': 0.0,
+        'lyricsActive': false,
       });
 
       await controller.load(
@@ -159,6 +165,8 @@ void main() {
         semitones: 10,
         tempo: 0.2,
         vocalCut: true,
+        vocalVolume: 0.25,
+        lyricsActive: true,
       );
 
       expect(recordedCalls.last.arguments, <String, Object?>{
@@ -168,6 +176,8 @@ void main() {
         'semitones': kMaxSemitones,
         'tempo': kMinTempo,
         'vocalCut': true,
+        'vocalVolume': 0.25,
+        'lyricsActive': true,
       });
     });
 
@@ -210,6 +220,30 @@ void main() {
       expect(controller.value.vocalCutEnabled, isFalse);
     });
 
+    test('setVocalVolume clamps to [0, 1] and setLyricsActive dispatches native call',
+        () async {
+      await controller.setVocalVolume(-0.4);
+      expect(recordedCalls.last.method, 'setVocalVolume');
+      expect(recordedCalls.last.arguments, <String, Object?>{'volume': 0.0});
+      expect(controller.value.vocalVolume, 0.0);
+
+      await controller.setVocalVolume(1.5);
+      expect(recordedCalls.last.arguments, <String, Object?>{'volume': 1.0});
+      expect(controller.value.vocalVolume, 1.0);
+
+      await controller.stepVocalVolume(-0.2);
+      expect(controller.value.vocalVolume, closeTo(0.8, 1e-6));
+
+      await controller.setLyricsActive(true);
+      expect(recordedCalls.last.method, 'setLyricsActive');
+      expect(recordedCalls.last.arguments, <String, Object?>{'enabled': true});
+      expect(controller.value.lyricsActive, isTrue);
+
+      await controller.setLyricsActive(false);
+      expect(recordedCalls.last.arguments, <String, Object?>{'enabled': false});
+      expect(controller.value.lyricsActive, isFalse);
+    });
+
     test('transport methods dispatch expected channel calls', () async {
       await controller.play();
       expect(recordedCalls.last.method, 'play');
@@ -243,6 +277,8 @@ void main() {
         'semitones': 0,
         'tempo': 1.0,
         'vocalCut': false,
+        'vocalVolume': 0.0,
+        'lyricsActive': false,
         'startPositionMs': 45000,
       });
     });

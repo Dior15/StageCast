@@ -9,10 +9,10 @@ import '../../core/stage_theme.dart';
 import '../../data/lyrics/lrclib_client.dart';
 import '../settings/app_settings.dart';
 
-/// Bottom-third `#B3000000` synced karaoke lyrics bar shown when Vocal Cut /
-/// "Any Song" mode is active. Uses cached `TextPainter`s + hardware scissor
-/// `canvas.clipRect` inside a `RepaintBoundary` — zero blur, `Opacity`, or
-/// `ShaderMask` `saveLayer` overhead for Mali-G31 performance.
+/// Bottom-third `#B3000000` synced karaoke lyrics bar shown when Lyrics Display
+/// is enabled (independent of Vocal Cut). Uses cached `TextPainter`s + hardware
+/// scissor `canvas.clipRect` inside a `RepaintBoundary` — zero blur, `Opacity`,
+/// or `ShaderMask` `saveLayer` overhead for Mali-G31 performance.
 class LyricsOverlay extends StatefulWidget {
   const LyricsOverlay({
     super.key,
@@ -384,11 +384,11 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
-          Icon(Icons.mic_off_rounded, color: theme.statusAmber, size: 22),
+          Icon(Icons.subtitles_off_rounded, color: theme.focusAccent, size: 22),
           const SizedBox(width: 10),
           Flexible(
             child: Text(
-              'Vocal Cut ON  •  Synced lyrics unavailable',
+              'Lyrics ON  •  Synced lyrics unavailable',
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,

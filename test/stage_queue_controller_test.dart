@@ -335,7 +335,8 @@ void main() {
     expect(args['videoUrl'], 'https://cdn/fast/video.mp4');
   });
 
-  test('recalls per-singer key, tempo, and vocalCut prefs and persists queue',
+  test(
+      'recalls per-singer key, tempo, vocalCut, vocalVolume, and lyricsEnabled prefs independently',
       () async {
     fakeLyrics.result = const SyncedLyrics(
       trackName: 'Song A',
@@ -349,9 +350,18 @@ void main() {
     await ctrl.playNow(_track('a', 'Song A'), singerName: 'Alex');
     await ctrl.setPitch(-3);
     await ctrl.setTempo(1.1);
-    await ctrl.setVocalCut(true);
+    await ctrl.setVocalVolume(0.2);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
+    // Vocal Cut does NOT fetch lyrics or enable lyrics display.
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVocalVolume' &&
+            ((c.arguments as Map<Object?, Object?>)['volume'] as double) == 0.2,
+      ),
+      isTrue,
+    );
     expect(
       calls.any(
         (MethodCall c) =>
@@ -360,12 +370,26 @@ void main() {
       ),
       isTrue,
     );
+    expect(fakeLyrics.fetchCount, equals(0));
+    expect(container.read(stageControllerProvider).currentTrack?.lyricsEnabled, isFalse);
+
+    // Enabling Lyrics independently fetches lyrics and keeps vocal cut at 20%.
+    await ctrl.setLyricsEnabled(true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(fakeLyrics.fetchCount, equals(1));
     expect(container.read(stageControllerProvider).lyricsAvailable, isTrue);
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setLyricsActive' &&
+            (c.arguments as Map<Object?, Object?>)['enabled'] == true,
+      ),
+      isTrue,
+    );
 
-    // Enqueue same song for Alex -> recalls saved -3 st, 1.1x, vocalCut=true.
+    // Enqueue same song for Alex -> recalls saved -3 st, 1.1x, vocalCut=true, 0.2, lyrics=true.
     await ctrl.enqueue(_track('a', 'Song A'), singerName: 'alex');
-    // Enqueue same song for Sam -> defaults to 0 st, 1.0x, vocalCut=false.
+    // Enqueue same song for Sam -> defaults to 0 st, 1.0x, vocalCut=false, 0.0, lyrics=false.
     await ctrl.enqueue(_track('a', 'Song A'), singerName: 'Sam');
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -374,9 +398,13 @@ void main() {
     expect(queue[0].semitoneOffset, equals(-3));
     expect(queue[0].tempoMultiplier, closeTo(1.1, 1e-6));
     expect(queue[0].vocalCut, isTrue);
+    expect(queue[0].vocalVolume, closeTo(0.2, 1e-6));
+    expect(queue[0].lyricsEnabled, isTrue);
     expect(queue[1].semitoneOffset, equals(0));
     expect(queue[1].tempoMultiplier, closeTo(1.0, 1e-6));
     expect(queue[1].vocalCut, isFalse);
+    expect(queue[1].vocalVolume, closeTo(0.0, 1e-6));
+    expect(queue[1].lyricsEnabled, isFalse);
 
     // Verify queue was persisted and hydrates cleanly in a fresh container.
     final ProviderContainer fresh = ProviderContainer(
@@ -396,6 +424,41 @@ void main() {
     expect(hydrated[0].singerName, equals('alex'));
     expect(hydrated[0].semitoneOffset, equals(-3));
     expect(hydrated[0].vocalCut, isTrue);
+    expect(hydrated[0].vocalVolume, closeTo(0.2, 1e-6));
+    expect(hydrated[0].lyricsEnabled, isTrue);
+  });
+
+  test('setVocalVolume toggles vocal cut and remembers cut level across bypass',
+      () async {
+    final StageController ctrl =
+        container.read(stageControllerProvider.notifier);
+
+    await ctrl.playNow(_track('v', 'Song V'), singerName: 'Alex');
+    expect(container.read(stageControllerProvider).currentTrack?.vocalCut, isFalse);
+
+    // Stepping down from OFF (1.0) enables Vocal Cut at 0.9.
+    await ctrl.stepVocalVolume(-0.1);
+    StageState state = container.read(stageControllerProvider);
+    expect(state.currentTrack?.vocalCut, isTrue);
+    expect(state.currentTrack?.vocalVolume, closeTo(0.9, 1e-6));
+
+    // Set slight lead vocals at 25%.
+    await ctrl.setVocalVolume(0.25);
+    state = container.read(stageControllerProvider);
+    expect(state.currentTrack?.vocalCut, isTrue);
+    expect(state.currentTrack?.vocalVolume, closeTo(0.25, 1e-6));
+
+    // Setting 100% bypasses vocal cut while remembering 25% for next enable.
+    await ctrl.setVocalVolume(1.0);
+    state = container.read(stageControllerProvider);
+    expect(state.currentTrack?.vocalCut, isFalse);
+    expect(state.currentTrack?.vocalVolume, closeTo(0.25, 1e-6));
+
+    // Re-enabling Vocal Cut restores the remembered 25%.
+    await ctrl.setVocalCut(true);
+    state = container.read(stageControllerProvider);
+    expect(state.currentTrack?.vocalCut, isTrue);
+    expect(state.currentTrack?.vocalVolume, closeTo(0.25, 1e-6));
   });
 
   test('falls back to YouTube captions when LRCLIB returns null', () async {
@@ -410,7 +473,7 @@ void main() {
         container.read(stageControllerProvider.notifier);
 
     await ctrl.playNow(_track('yt-cap', 'Song A'), singerName: 'Alex');
-    await ctrl.setVocalCut(true);
+    await ctrl.setLyricsEnabled(true);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
     final StageState state = container.read(stageControllerProvider);
@@ -621,5 +684,91 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test(
+      'defaultLyricsEnabled applies to first play, saved pref takes precedence, and metadata persists',
+      () async {
+    fakeLyrics.result = const SyncedLyrics(
+      trackName: 'Song A',
+      artistName: 'Artist A',
+      lines: <LyricLine>[LyricLine(timestampMs: 0, text: 'First lyric')],
+    );
+
+    final StageController ctrl =
+        container.read(stageControllerProvider.notifier);
+
+    // First play with defaultLyricsEnabled: true (Songs row behavior).
+    await ctrl.playNow(
+      _track('song-on', 'Official Song'),
+      singerName: 'Host',
+      defaultLyricsEnabled: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+
+    StageState state = container.read(stageControllerProvider);
+    expect(state.currentTrack?.lyricsEnabled, isTrue);
+    expect(fakeLyrics.fetchCount, equals(1));
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'load' &&
+            (c.arguments as Map<Object?, Object?>)['lyricsActive'] == true,
+      ),
+      isTrue,
+    );
+
+    // Verify metadata was persisted into recentFavorites.
+    expect(state.recentFavorites, hasLength(1));
+    final RecentFavorite recent = state.recentFavorites.single;
+    expect(recent.videoId, equals('song-on'));
+    expect(recent.channelName, equals('Karaoke Channel'));
+    expect(recent.durationSec, equals(210));
+    expect(
+      recent.thumbnailUrl,
+      equals('https://img.youtube.com/vi/song-on/mqdefault.jpg'),
+    );
+    expect(recent.lyricsDefault, isTrue);
+
+    // First play with defaultLyricsEnabled: false (Karaoke row behavior).
+    await ctrl.playNow(
+      _track('karaoke-off', 'Karaoke Song'),
+      singerName: 'Host',
+      defaultLyricsEnabled: false,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(
+      container.read(stageControllerProvider).currentTrack?.lyricsEnabled,
+      isFalse,
+    );
+    expect(fakeLyrics.fetchCount, equals(1));
+
+    // Toggle lyrics ON and save; re-playing with defaultLyricsEnabled: false
+    // must recall the saved lyricsDefault: true preference.
+    await ctrl.setLyricsEnabled(true);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    await ctrl.playNow(
+      _track('karaoke-off', 'Karaoke Song'),
+      singerName: 'Host',
+      defaultLyricsEnabled: false,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    expect(
+      container.read(stageControllerProvider).currentTrack?.lyricsEnabled,
+      isTrue,
+    );
+
+    // playNext with playIfIdle: false queues at front without interrupting idle state.
+    await ctrl.stopAndReturnIdle();
+    await ctrl.playNext(
+      _track('queued-idle', 'Queued Idle'),
+      playIfIdle: false,
+      defaultLyricsEnabled: true,
+    );
+    state = container.read(stageControllerProvider);
+    expect(state.isIdle, isTrue);
+    expect(state.queue, hasLength(1));
+    expect(state.queue.first.videoId, equals('queued-idle'));
+    expect(state.queue.first.lyricsEnabled, isTrue);
   });
 }

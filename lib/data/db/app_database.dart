@@ -9,6 +9,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/constants.dart';
 import '../../features/queue/queue_models.dart';
+import '../youtube/stream_extractor.dart';
+
+/// Returns the standard YouTube medium-quality thumbnail URL fallback for [videoId].
+String youtubeThumbnailFallbackUrl(String videoId) {
+  final String trimmed = videoId.trim();
+  if (trimmed.isEmpty) return '';
+  return 'https://i.ytimg.com/vi/$trimmed/mqdefault.jpg';
+}
 
 const List<String> _kAvatarPalette = <String>[
   '#00E5FF',
@@ -51,6 +59,8 @@ class SingerSongPref {
     required this.semitoneOffset,
     required this.tempoMultiplier,
     required this.vocalCutDefault,
+    this.vocalVolumeDefault = kDefaultVocalCutVolume,
+    this.lyricsDefault = false,
     required this.lastSungAt,
   });
 
@@ -60,6 +70,8 @@ class SingerSongPref {
   final int semitoneOffset;
   final double tempoMultiplier;
   final bool vocalCutDefault;
+  final double vocalVolumeDefault;
+  final bool lyricsDefault;
   final int lastSungAt;
 }
 
@@ -72,6 +84,10 @@ class RecentFavorite {
     required this.semitoneOffset,
     required this.tempoMultiplier,
     required this.lastSungAt,
+    this.channelName = '',
+    this.durationSec = 0,
+    this.thumbnailUrl = '',
+    this.lyricsDefault = false,
   });
 
   final String videoId;
@@ -80,6 +96,27 @@ class RecentFavorite {
   final int semitoneOffset;
   final double tempoMultiplier;
   final int lastSungAt;
+  final String channelName;
+  final int durationSec;
+  final String thumbnailUrl;
+  final bool lyricsDefault;
+
+  /// Returns the persisted thumbnail URL, or a standard YouTube fallback derived
+  /// from [videoId] for legacy rows migrated from earlier schemas.
+  String get effectiveThumbnailUrl => thumbnailUrl.trim().isNotEmpty
+      ? thumbnailUrl.trim()
+      : youtubeThumbnailFallbackUrl(videoId);
+
+  /// Converts this recent play entry into a playable [YoutubeTrack].
+  YoutubeTrack toYoutubeTrack() {
+    return YoutubeTrack(
+      videoId: videoId,
+      title: title,
+      channelName: channelName.isNotEmpty ? channelName : singerName,
+      durationSec: durationSec,
+      thumbnailUrl: effectiveThumbnailUrl,
+    );
+  }
 }
 
 LazyDatabase _openConnection() {
@@ -105,6 +142,11 @@ double _clampAndRoundTempo(double tempo) {
   return (clamped * 100).round() / 100.0;
 }
 
+double _clampAndRoundVocalVolume(double volume) {
+  final double clamped = volume.clamp(kMinVocalVolume, kMaxVocalVolume);
+  return (clamped * 100).round() / 100.0;
+}
+
 /// Drift SQLite persistence matching the exact schema in
 /// `docs/02_TDD_Architecture.md` §2.4 without requiring build_runner codegen.
 class AppDatabase extends GeneratedDatabase {
@@ -113,7 +155,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 3;
 
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -135,9 +177,14 @@ CREATE TABLE singer_song_prefs (
   singer_id INTEGER NOT NULL REFERENCES singers(id) ON DELETE CASCADE,
   video_id TEXT NOT NULL,
   title TEXT NOT NULL,
+  channel_name TEXT NOT NULL DEFAULT '',
+  duration_sec INTEGER NOT NULL DEFAULT 0,
+  thumbnail_url TEXT NOT NULL DEFAULT '',
   semitone_offset INTEGER NOT NULL DEFAULT 0,   -- -6 to +6
   tempo_multiplier REAL NOT NULL DEFAULT 1.0,   -- 0.75 to 1.25
   vocal_cut_default INTEGER NOT NULL DEFAULT 0, -- boolean
+  vocal_volume_default REAL NOT NULL DEFAULT 0.0, -- 0.0 (cut) to 1.0 (full)
+  lyrics_default INTEGER NOT NULL DEFAULT 0,    -- boolean
   last_sung_at INTEGER NOT NULL,
   PRIMARY KEY (singer_id, video_id)
 );
@@ -154,9 +201,38 @@ CREATE TABLE queue_items (
   semitone_offset INTEGER NOT NULL DEFAULT 0,
   tempo_multiplier REAL NOT NULL DEFAULT 1.0,
   vocal_cut INTEGER NOT NULL DEFAULT 0,
+  vocal_volume REAL NOT NULL DEFAULT 0.0,
+  lyrics_enabled INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL
 );
 ''');
+        },
+        onUpgrade: (Migrator m, int from, int to) async {
+          if (from < 2) {
+            await customStatement(
+              'ALTER TABLE singer_song_prefs ADD COLUMN vocal_volume_default REAL NOT NULL DEFAULT 0.0',
+            );
+            await customStatement(
+              'ALTER TABLE singer_song_prefs ADD COLUMN lyrics_default INTEGER NOT NULL DEFAULT 0',
+            );
+            await customStatement(
+              'ALTER TABLE queue_items ADD COLUMN vocal_volume REAL NOT NULL DEFAULT 0.0',
+            );
+            await customStatement(
+              'ALTER TABLE queue_items ADD COLUMN lyrics_enabled INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+          if (from < 3) {
+            await customStatement(
+              "ALTER TABLE singer_song_prefs ADD COLUMN channel_name TEXT NOT NULL DEFAULT ''",
+            );
+            await customStatement(
+              'ALTER TABLE singer_song_prefs ADD COLUMN duration_sec INTEGER NOT NULL DEFAULT 0',
+            );
+            await customStatement(
+              "ALTER TABLE singer_song_prefs ADD COLUMN thumbnail_url TEXT NOT NULL DEFAULT ''",
+            );
+          }
         },
         beforeOpen: (OpeningDetails details) async {
           await customStatement('PRAGMA foreign_keys = ON');
@@ -224,7 +300,8 @@ CREATE TABLE queue_items (
 
     final QueryRow? row = await customSelect(
       'SELECT p.singer_id, p.video_id, p.title, p.semitone_offset, '
-      'p.tempo_multiplier, p.vocal_cut_default, p.last_sung_at '
+      'p.tempo_multiplier, p.vocal_cut_default, p.vocal_volume_default, '
+      'p.lyrics_default, p.last_sung_at '
       'FROM singer_song_prefs p '
       'INNER JOIN singers s ON s.id = p.singer_id '
       'WHERE s.name = ? COLLATE NOCASE AND p.video_id = ? '
@@ -244,11 +321,14 @@ CREATE TABLE queue_items (
       semitoneOffset: row.read<int>('semitone_offset'),
       tempoMultiplier: row.read<double>('tempo_multiplier'),
       vocalCutDefault: row.read<int>('vocal_cut_default') != 0,
+      vocalVolumeDefault:
+          _clampAndRoundVocalVolume(row.read<double>('vocal_volume_default')),
+      lyricsDefault: row.read<int>('lyrics_default') != 0,
       lastSungAt: row.read<int>('last_sung_at'),
     );
   }
 
-  /// Upserts a singer's key/tempo/vocal-cut preference for [videoId].
+  /// Upserts a singer's key/tempo/vocal-cut/lyrics preference for [videoId].
   Future<void> saveSingerSongPref({
     required String singerName,
     required String videoId,
@@ -256,6 +336,11 @@ CREATE TABLE queue_items (
     required int semitoneOffset,
     required double tempoMultiplier,
     required bool vocalCutDefault,
+    double vocalVolumeDefault = kDefaultVocalCutVolume,
+    bool lyricsDefault = false,
+    String channelName = '',
+    int durationSec = 0,
+    String thumbnailUrl = '',
   }) async {
     final String normalizedVideoId = videoId.trim();
     if (normalizedVideoId.isEmpty) return;
@@ -263,28 +348,44 @@ CREATE TABLE queue_items (
     final int clampedSemitones =
         semitoneOffset.clamp(kMinSemitones, kMaxSemitones);
     final double clampedTempo = _clampAndRoundTempo(tempoMultiplier);
+    final double clampedVocalVolume =
+        _clampAndRoundVocalVolume(vocalVolumeDefault);
+    final String normalizedChannel = channelName.trim();
+    final int normalizedDuration = durationSec < 0 ? 0 : durationSec;
+    final String normalizedThumbnail = thumbnailUrl.trim();
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
 
     await transaction(() async {
       final SingerProfile singer = await upsertSinger(singerName);
       await customStatement(
         'INSERT INTO singer_song_prefs ('
-        'singer_id, video_id, title, semitone_offset, tempo_multiplier, '
-        'vocal_cut_default, last_sung_at'
-        ') VALUES (?, ?, ?, ?, ?, ?, ?) '
+        'singer_id, video_id, title, channel_name, duration_sec, thumbnail_url, '
+        'semitone_offset, tempo_multiplier, vocal_cut_default, '
+        'vocal_volume_default, lyrics_default, last_sung_at'
+        ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(singer_id, video_id) DO UPDATE SET '
         'title = excluded.title, '
+        "channel_name = CASE WHEN excluded.channel_name <> '' THEN excluded.channel_name ELSE singer_song_prefs.channel_name END, "
+        'duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE singer_song_prefs.duration_sec END, '
+        "thumbnail_url = CASE WHEN excluded.thumbnail_url <> '' THEN excluded.thumbnail_url ELSE singer_song_prefs.thumbnail_url END, "
         'semitone_offset = excluded.semitone_offset, '
         'tempo_multiplier = excluded.tempo_multiplier, '
         'vocal_cut_default = excluded.vocal_cut_default, '
+        'vocal_volume_default = excluded.vocal_volume_default, '
+        'lyrics_default = excluded.lyrics_default, '
         'last_sung_at = excluded.last_sung_at',
         <Object>[
           singer.id,
           normalizedVideoId,
           title,
+          normalizedChannel,
+          normalizedDuration,
+          normalizedThumbnail,
           clampedSemitones,
           clampedTempo,
           vocalCutDefault ? 1 : 0,
+          clampedVocalVolume,
+          lyricsDefault ? 1 : 0,
           nowMs,
         ],
       );
@@ -293,10 +394,11 @@ CREATE TABLE queue_items (
 
   /// Returns recently sung songs ordered by `last_sung_at DESC`, deduplicated
   /// by `video_id`.
-  Future<List<RecentFavorite>> getRecentFavorites({int limit = 6}) async {
+  Future<List<RecentFavorite>> getRecentFavorites({int limit = 12}) async {
     final List<QueryRow> rows = await customSelect(
-      'SELECT p.video_id, p.title, s.name AS singer_name, '
-      'p.semitone_offset, p.tempo_multiplier, p.last_sung_at '
+      'SELECT p.video_id, p.title, p.channel_name, p.duration_sec, '
+      'p.thumbnail_url, s.name AS singer_name, p.semitone_offset, '
+      'p.tempo_multiplier, p.lyrics_default, p.last_sung_at '
       'FROM singer_song_prefs p '
       'INNER JOIN singers s ON s.id = p.singer_id '
       'ORDER BY p.last_sung_at DESC '
@@ -313,9 +415,13 @@ CREATE TABLE queue_items (
         RecentFavorite(
           videoId: videoId,
           title: row.read<String>('title'),
+          channelName: row.read<String>('channel_name'),
+          durationSec: row.read<int>('duration_sec'),
+          thumbnailUrl: row.read<String>('thumbnail_url'),
           singerName: row.read<String>('singer_name'),
           semitoneOffset: row.read<int>('semitone_offset'),
           tempoMultiplier: row.read<double>('tempo_multiplier'),
+          lyricsDefault: row.read<int>('lyrics_default') != 0,
           lastSungAt: row.read<int>('last_sung_at'),
         ),
       );
@@ -328,7 +434,8 @@ CREATE TABLE queue_items (
   Future<List<QueueItem>> loadQueueItems() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT id, video_id, title, channel_name, duration_sec, thumbnail_url, '
-      'singer_name, semitone_offset, tempo_multiplier, vocal_cut '
+      'singer_name, semitone_offset, tempo_multiplier, vocal_cut, '
+      'vocal_volume, lyrics_enabled '
       'FROM queue_items ORDER BY position ASC',
     ).get();
 
@@ -345,6 +452,9 @@ CREATE TABLE queue_items (
             semitoneOffset: row.read<int>('semitone_offset'),
             tempoMultiplier: row.read<double>('tempo_multiplier'),
             vocalCut: row.read<int>('vocal_cut') != 0,
+            vocalVolume:
+                _clampAndRoundVocalVolume(row.read<double>('vocal_volume')),
+            lyricsEnabled: row.read<int>('lyrics_enabled') != 0,
           ),
         )
         .toList(growable: false);
@@ -359,8 +469,9 @@ CREATE TABLE queue_items (
         await customStatement(
           'INSERT INTO queue_items ('
           'id, video_id, title, channel_name, duration_sec, thumbnail_url, '
-          'singer_name, semitone_offset, tempo_multiplier, vocal_cut, position'
-          ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'singer_name, semitone_offset, tempo_multiplier, vocal_cut, '
+          'vocal_volume, lyrics_enabled, position'
+          ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           <Object>[
             item.id,
             item.videoId,
@@ -372,6 +483,8 @@ CREATE TABLE queue_items (
             item.semitoneOffset.clamp(kMinSemitones, kMaxSemitones),
             _clampAndRoundTempo(item.tempoMultiplier),
             item.vocalCut ? 1 : 0,
+            _clampAndRoundVocalVolume(item.vocalVolume),
+            item.lyricsEnabled ? 1 : 0,
             i,
           ],
         );

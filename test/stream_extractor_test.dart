@@ -63,10 +63,73 @@ void main() {
       );
     });
 
-    test('leaves query unchanged when karaokeOnly is false', () {
+    test('appends official audio when karaokeOnly is false and no variant is specified',
+        () {
       expect(
         buildYoutubeSearchQuery('Bohemian Rhapsody', karaokeOnly: false),
-        equals('Bohemian Rhapsody'),
+        equals('Bohemian Rhapsody official audio'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Video Games', karaokeOnly: false),
+        equals('Video Games official audio'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Live While Were Young', karaokeOnly: false),
+        equals('Live While Were Young official audio'),
+      );
+    });
+
+    test('does not append official audio when audio or explicit variant is present',
+        () {
+      expect(
+        buildYoutubeSearchQuery(
+          'Blinding Lights Official Audio',
+          karaokeOnly: false,
+        ),
+        equals('Blinding Lights Official Audio'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Blinding Lights audio', karaokeOnly: false),
+        equals('Blinding Lights audio'),
+      );
+      expect(
+        buildYoutubeSearchQuery(
+          'popular songs official audio',
+          karaokeOnly: false,
+        ),
+        equals('popular songs official audio'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Thriller music video', karaokeOnly: false),
+        equals('Thriller music video'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song official video', karaokeOnly: false),
+        equals('Song official video'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song lyric video', karaokeOnly: false),
+        equals('Song lyric video'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Bohemian Rhapsody lyrics', karaokeOnly: false),
+        equals('Bohemian Rhapsody lyrics'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song visualizer', karaokeOnly: false),
+        equals('Song visualizer'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song MV', karaokeOnly: false),
+        equals('Song MV'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song karaoke', karaokeOnly: false),
+        equals('Song karaoke'),
+      );
+      expect(
+        buildYoutubeSearchQuery('Song instrumental', karaokeOnly: false),
+        equals('Song instrumental'),
       );
     });
 
@@ -443,6 +506,42 @@ void main() {
       expect(tracks.first.durationSec, equals(375));
     });
 
+    test('search invokes native channel with official audio for non-karaoke queries',
+        () async {
+      MethodCall? capturedCall;
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        capturedCall = call;
+        return <Map<String, Object?>>[
+          <String, Object?>{
+            'videoId': 'fJ9rUzIMcZQ',
+            'title': 'Bohemian Rhapsody (Official Audio)',
+            'channelName': 'Queen Official',
+            'durationSec': 355,
+            'thumbnailUrl': 'https://i.ytimg.com/vi/fJ9rUzIMcZQ/mqdefault.jpg',
+          },
+        ];
+      });
+
+      const NewPipeStreamExtractor extractor =
+          NewPipeStreamExtractor(methodChannel: channel);
+      final List<YoutubeTrack> tracks = await extractor.search(
+        'Bohemian Rhapsody',
+        karaokeOnly: false,
+        limit: 12,
+      );
+
+      expect(capturedCall?.method, equals('search'));
+      expect(
+        capturedCall?.arguments,
+        equals(<String, Object?>{
+          'query': 'Bohemian Rhapsody official audio',
+          'limit': 12,
+        }),
+      );
+      expect(tracks, hasLength(1));
+      expect(tracks.first.videoId, equals('fJ9rUzIMcZQ'));
+    });
+
     test('resolveStreams parses candidates and applies dongle-safe selection',
         () async {
       messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -575,6 +674,91 @@ void main() {
       );
       expect(inner.resolveCalls, equals(2));
     });
+    test('search retries transient failures once and succeeds', () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(
+        const <Object>[],
+        searchOutcomes: <Object>[
+          const StreamExtractionException(
+            'YouTube search failed. Please try again.',
+          ),
+          const <YoutubeTrack>[
+            YoutubeTrack(
+              videoId: 's-ok',
+              title: 'Blinding Lights',
+              channelName: 'The Weeknd',
+              durationSec: 200,
+              thumbnailUrl: 'https://i.ytimg.com/vi/s-ok/mqdefault.jpg',
+            ),
+          ],
+        ],
+      );
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      final List<YoutubeTrack> results = await retrying.search(
+        'Blinding Lights',
+        karaokeOnly: false,
+      );
+      expect(inner.searchCalls, equals(2));
+      expect(results, hasLength(1));
+      expect(results.single.videoId, equals('s-ok'));
+    });
+
+    test('search does not retry non-retryable errors', () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(
+        const <Object>[],
+        searchOutcomes: const <Object>[
+          StreamExtractionException(
+            'Native NewPipeExtractor is only available on Android.',
+          ),
+        ],
+      );
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      await expectLater(
+        () => retrying.search('Blinding Lights', karaokeOnly: false),
+        throwsA(
+          isA<StreamExtractionException>().having(
+            (StreamExtractionException e) => e.message,
+            'message',
+            equals('Native NewPipeExtractor is only available on Android.'),
+          ),
+        ),
+      );
+      expect(inner.searchCalls, equals(1));
+    });
+
+    test('search normalizes unexpected errors into TV-friendly StreamExtractionException',
+        () async {
+      final _ScriptedExtractor inner = _ScriptedExtractor(
+        const <Object>[],
+        searchOutcomes: <Object>[
+          StateError('Unexpected null downloader'),
+          StateError('Unexpected null downloader'),
+        ],
+      );
+      final RetryingStreamExtractor retrying = RetryingStreamExtractor(
+        inner,
+        retryDelay: Duration.zero,
+      );
+
+      await expectLater(
+        () => retrying.search('Blinding Lights', karaokeOnly: false),
+        throwsA(
+          isA<StreamExtractionException>().having(
+            (StreamExtractionException e) => e.message,
+            'message',
+            equals('YouTube search failed. Please try again.'),
+          ),
+        ),
+      );
+      expect(inner.searchCalls, equals(2));
+    });
   });
 }
 
@@ -593,18 +777,29 @@ ResolvedStream _resolvedFor(String videoId) => ResolvedStream(
     );
 
 class _ScriptedExtractor implements StreamExtractorRepository {
-  _ScriptedExtractor(this.outcomes);
+  _ScriptedExtractor(
+    this.outcomes, {
+    this.searchOutcomes = const <Object>[],
+  });
 
   final List<Object> outcomes;
+  final List<Object> searchOutcomes;
   int resolveCalls = 0;
+  int searchCalls = 0;
 
   @override
   Future<List<YoutubeTrack>> search(
     String query, {
     bool karaokeOnly = true,
     int limit = 20,
-  }) async =>
-      const <YoutubeTrack>[];
+  }) async {
+    if (searchOutcomes.isEmpty) {
+      return const <YoutubeTrack>[];
+    }
+    final Object outcome = searchOutcomes[searchCalls++];
+    if (outcome is List<YoutubeTrack>) return outcome;
+    throw outcome;
+  }
 
   @override
   Future<ResolvedStream> resolveStreams(String videoId) async {

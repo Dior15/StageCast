@@ -92,6 +92,9 @@ class KaraokePlayerPlugin private constructor(
     @Volatile
     private var currentAvSyncOffsetMs: Int = 0
 
+    @Volatile
+    private var lyricsActive: Boolean = false
+
     private var currentSemitones: Int = 0
     private var currentTempo: Float = 1.0f
     private var currentPitchMultiplier: Float = 1.0f
@@ -115,7 +118,7 @@ class KaraokePlayerPlugin private constructor(
     }
 
     private fun currentTickIntervalMs(): Long {
-        return if (vocalRemoverProcessor.vocalCutEnabled) LYRICS_POSITION_TICK_MS else POSITION_TICK_MS
+        return if (lyricsActive) LYRICS_POSITION_TICK_MS else POSITION_TICK_MS
     }
 
     private val positionTickRunnable = object : Runnable {
@@ -310,6 +313,10 @@ class KaraokePlayerPlugin private constructor(
                     val semitones = call.argument<Int>("semitones") ?: currentSemitones
                     val tempo = (call.argument<Double>("tempo") ?: currentTempo.toDouble()).toFloat()
                     val vocalCut = call.argument<Boolean>("vocalCut") ?: vocalRemoverProcessor.vocalCutEnabled
+                    val vocalVolume =
+                        (call.argument<Number>("vocalVolume")?.toFloat() ?: vocalRemoverProcessor.vocalVolume)
+                            .coerceIn(0f, 1f)
+                    val lyricsActive = call.argument<Boolean>("lyricsActive") ?: this.lyricsActive
                     val startPositionMs =
                         call.argument<Number>("startPositionMs")?.toLong()?.coerceAtLeast(0L) ?: 0L
                     loadStream(
@@ -319,6 +326,8 @@ class KaraokePlayerPlugin private constructor(
                         semitones,
                         tempo,
                         vocalCut,
+                        vocalVolume,
+                        lyricsActive,
                         startPositionMs,
                     )
                     result.success(null)
@@ -376,6 +385,23 @@ class KaraokePlayerPlugin private constructor(
                 "setVocalCut" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     vocalRemoverProcessor.vocalCutEnabled = enabled
+                    call.argument<Number>("volume")?.toFloat()?.let {
+                        vocalRemoverProcessor.vocalVolume = it.coerceIn(0f, 1f)
+                    }
+                    emitState()
+                    result.success(null)
+                }
+
+                "setVocalVolume" -> {
+                    val volume = (call.argument<Number>("volume")?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                    vocalRemoverProcessor.vocalVolume = volume
+                    emitState()
+                    result.success(null)
+                }
+
+                "setLyricsActive" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    lyricsActive = enabled
                     emitState()
                     if (isTicking) {
                         mainHandler.removeCallbacks(positionTickRunnable)
@@ -422,6 +448,8 @@ class KaraokePlayerPlugin private constructor(
         semitones: Int,
         tempo: Float,
         vocalCut: Boolean,
+        vocalVolume: Float,
+        lyricsActive: Boolean,
         startPositionMs: Long,
     ) {
         val exo = ensurePlayer()
@@ -444,6 +472,8 @@ class KaraokePlayerPlugin private constructor(
         }
 
         vocalRemoverProcessor.vocalCutEnabled = vocalCut
+        vocalRemoverProcessor.vocalVolume = vocalVolume
+        this.lyricsActive = lyricsActive
         applyPlaybackParameters(semitones, tempo)
         if (startPositionMs > 0L) {
             exo.setMediaSource(mediaSource, startPositionMs)
@@ -470,6 +500,7 @@ class KaraokePlayerPlugin private constructor(
 
     private fun stopPlayback() {
         stopTicker()
+        lyricsActive = false
         silenceMonitorProcessor.monitoringEnabled = false
         silenceMonitorProcessor.resetWindow()
         lastErrorMessage = null
@@ -652,6 +683,8 @@ class KaraokePlayerPlugin private constructor(
             "videoHeight" to videoHeight,
             "isMergedStream" to isMergedStream,
             "vocalCut" to vocalRemoverProcessor.vocalCutEnabled,
+            "vocalVolume" to vocalRemoverProcessor.vocalVolume.toDouble(),
+            "lyricsActive" to lyricsActive,
             "avSyncOffsetMs" to currentAvSyncOffsetMs,
             "errorMessage" to lastErrorMessage,
             "errorCode" to lastErrorCode,

@@ -7,11 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:stagecast/core/constants.dart';
+import 'package:stagecast/core/tv_focus_button.dart';
+import 'package:stagecast/core/tv_focus_card.dart';
 import 'package:stagecast/data/db/app_database.dart';
 import 'package:stagecast/data/lyrics/lrclib_client.dart';
 import 'package:stagecast/data/youtube/stream_extractor.dart';
 import 'package:stagecast/features/queue/queue_controller.dart';
+import 'package:stagecast/features/search/tv_search_modal.dart';
 import 'package:stagecast/features/settings/app_settings.dart';
+import 'package:stagecast/features/stage/home_feed_controller.dart';
 import 'package:stagecast/features/stage/lyrics_overlay.dart';
 import 'package:stagecast/features/stage/stage_screen.dart';
 import 'package:stagecast/features/stage/transition_banner.dart';
@@ -58,6 +62,42 @@ class _WidgetFakeExtractor implements StreamExtractorRepository {
     bool karaokeOnly = true,
     int limit = 20,
   }) async {
+    if (query == kHomeKaraokeQuery) {
+      return const <YoutubeTrack>[
+        YoutubeTrack(
+          videoId: 'hk-1',
+          title: 'Sweet Caroline (Karaoke)',
+          channelName: 'Sing King',
+          durationSec: 205,
+          thumbnailUrl: 'https://example.invalid/hk1.jpg',
+        ),
+        YoutubeTrack(
+          videoId: 'hk-2',
+          title: 'Mr. Brightside (Karaoke)',
+          channelName: 'Karafun',
+          durationSec: 222,
+          thumbnailUrl: 'https://example.invalid/hk2.jpg',
+        ),
+      ];
+    }
+    if (query == kHomeSongsQuery) {
+      return const <YoutubeTrack>[
+        YoutubeTrack(
+          videoId: 'hs-1',
+          title: 'Blinding Lights - The Weeknd',
+          channelName: 'The Weeknd',
+          durationSec: 200,
+          thumbnailUrl: 'https://example.invalid/hs1.jpg',
+        ),
+        YoutubeTrack(
+          videoId: 'hs-2',
+          title: 'Shallow - Lady Gaga',
+          channelName: 'Lady Gaga',
+          durationSec: 216,
+          thumbnailUrl: 'https://example.invalid/hs2.jpg',
+        ),
+      ];
+    }
     lastQuery = query;
     lastKaraokeOnly = karaokeOnly;
     return const <YoutubeTrack>[
@@ -207,14 +247,29 @@ void main() {
         .setMockStreamHandler(eventChannel, null);
   });
 
-  testWidgets('renders Idle screen at 960x540 with zero blur/Opacity widgets',
+  testWidgets('renders Idle screen at 960x540 with 3 video shelves and zero blur/Opacity widgets',
       (WidgetTester tester) async {
     await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('StageCast TV'), findsOneWidget);
     expect(find.text('Scan with your phone to queue a song'), findsOneWidget);
     expect(find.text('Search YouTube'), findsOneWidget);
-    expect(find.text('QUICK PICK KARAOKE'), findsOneWidget);
+    expect(find.text('KARAOKE SUGGESTIONS'), findsOneWidget);
+    expect(find.text('SONGS'), findsOneWidget);
+    expect(find.text('RECENT PLAYS'), findsOneWidget);
+    expect(find.text('Sweet Caroline (Karaoke)'), findsOneWidget);
+    expect(find.text('Blinding Lights - The Weeknd'), findsOneWidget);
+
+    // Every rendered Image.network thumbnail must cap decoded width to 320px.
+    final Iterable<Image> images =
+        tester.widgetList<Image>(find.byType(Image));
+    expect(images, isNotEmpty);
+    for (final Image img in images) {
+      final ResizeImage provider = img.image as ResizeImage;
+      expect(provider.width, equals(kThumbnailCacheWidth));
+    }
+
     expect(find.byType(BackdropFilter), findsNothing);
     expect(find.byType(Opacity), findsNothing);
     expect(find.byType(AnimatedOpacity), findsNothing);
@@ -473,20 +528,25 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // +1 st
     await tester.pump();
     await tester.pump();
-    expect(find.text('Key: +1 st'), findsOneWidget);
+    expect(find.text('KEY +1 st'), findsOneWidget);
+    expect(find.text('Key: +1 st'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // Reset to 0 st
     await tester.pump();
     await tester.pump();
-    expect(find.text('Key: 0 st'), findsOneWidget);
+    expect(find.text('KEY 0 st'), findsOneWidget);
+    expect(find.text('Key: 0 st'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.select); // Exit adjust mode
     await tester.pump();
 
-    // In browse mode again, RIGHT x2 moves from Key -> Tempo -> Vocal Cut: OFF.
+    // In browse mode again, RIGHT x2 moves from Key -> Tempo -> Vocals -> Lyrics: OFF.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // Tempo
     await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // Vocal Cut
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // Vocals
     await tester.pump();
-    expect(focusedLabel(), equals('Vocal Cut: OFF'));
+    expect(focusedLabel(), equals('Vocals'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight); // Lyrics: OFF
+    await tester.pump();
+    expect(focusedLabel(), equals('Lyrics: OFF'));
 
     // Flush pending timers cleanly.
     await tester.pump(const Duration(seconds: 6));
@@ -591,15 +651,17 @@ void main() {
     await tester.pump();
 
     expect(find.byType(LyricsOverlay), findsNothing);
-    expect(find.text('Vocal Cut: OFF'), findsOneWidget);
+    expect(find.text('Lyrics: OFF'), findsOneWidget);
+    expect(find.text('Vocals'), findsOneWidget);
 
-    // Toggle Vocal Cut ON from the bottom HUD row.
-    await tester.tap(find.text('Vocal Cut: OFF'));
+    // Toggle Lyrics ON independently from the bottom HUD row (Vocal Cut stays OFF).
+    await tester.tap(find.text('Lyrics: OFF'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.byType(LyricsOverlay), findsOneWidget);
-    expect(find.text('VOCAL CUT'), findsOneWidget);
+    expect(find.text('LYRICS'), findsOneWidget);
+    expect(find.text('VOCAL CUT'), findsNothing);
     expect(find.text('Is this the real life?'), findsOneWidget);
     expect(find.text('Is this just fantasy?'), findsOneWidget);
 
@@ -632,16 +694,43 @@ void main() {
     expect(find.text('Is this just fantasy?'), findsOneWidget);
     expect(find.text('Caught in a landslide'), findsOneWidget);
 
-    // Toggle Vocal Cut OFF via the Drawer Audio & Sync tab.
+    // Open Drawer Audio & Sync tab: toggle Vocal Cut ON + adjust volume, then turn Lyrics OFF.
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
     expect(find.text('Synced lyrics loaded'), findsOneWidget);
-    await tester.ensureVisible(find.text('Vocal Cut ("Any Song"): ON'));
-    await tester.tap(find.text('Vocal Cut ("Any Song"): ON'));
+
+    // Enable Vocal Cut (0%) and raise lead vocal volume to 20%.
+    await tester.ensureVisible(find.text('Vocal Cut: OFF'));
+    await tester.tap(find.text('Vocal Cut: OFF'));
+    await tester.pump();
+    expect(find.text('0% CUT'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('+10%'));
+    await tester.tap(find.text('+10%'));
+    await tester.pump();
+    await tester.tap(find.text('+10%'));
+    await tester.pump();
+    expect(find.text('VOCALS 20%'), findsWidgets);
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'setVocalVolume' &&
+            ((c.arguments as Map<Object?, Object?>)['volume'] as double) == 0.2,
+      ),
+      isTrue,
+    );
+    // Lyrics remain mounted while adjusting Vocal Cut.
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+
+    // Toggle Lyrics Display OFF independently.
+    await tester.ensureVisible(find.text('Lyrics Display: ON'));
+    await tester.tap(find.text('Lyrics Display: ON'));
     await tester.pump();
     expect(find.byType(LyricsOverlay), findsNothing);
+    // Vocal Cut stays ON at 20%.
+    expect(find.text('VOCALS 20%'), findsWidgets);
 
     await tester.pump(const Duration(seconds: 6));
   });
@@ -760,7 +849,7 @@ void main() {
 
     await tester.tap(find.text('Remove from Queue'));
     await tester.pump();
-    expect(find.text('Removed from queue'), findsOneWidget);
+    expect(find.text('Removed from queue'), findsNothing);
     expect(find.text('Queue (0)'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 6));
@@ -966,14 +1055,386 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Play Now'));
     await tester.pump();
-    await tester.tap(find.text('Vocal Cut: OFF'));
+    await tester.tap(find.text('Lyrics: OFF'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
     await tester.pump();
     await tester.tap(find.text('Audio & Sync'));
     await tester.pump();
+    await tester.ensureVisible(find.text('Word-synced lyrics loaded'));
     expect(find.text('Word-synced lyrics loaded'), findsOneWidget);
+  });
+
+  testWidgets(
+      'idle header right-justifies buttons, Karaoke shelf scales unclipped, and TvFocusCard has no top accent bar',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 1. Settings button right edge aligns with the hero card and overscan edge.
+    final Finder settingsBtn = find.ancestor(
+      of: find.text('Settings'),
+      matching: find.byType(TvFocusButton),
+    );
+    final Rect settingsRect = tester.getRect(settingsBtn);
+    final Finder heroCard = find
+        .ancestor(
+          of: find.text('Scan with your phone to queue a song'),
+          matching: find.byType(Container),
+        )
+        .first;
+    final Rect heroRect = tester.getRect(heroCard);
+    expect(
+      (settingsRect.right - heroRect.right).abs(),
+      lessThanOrEqualTo(2.0),
+    );
+    expect(
+      (settingsRect.right - (960.0 - kOverscanHorizontal)).abs(),
+      lessThanOrEqualTo(2.0),
+    );
+
+    // 2. Focus first Karaoke Suggestions card and verify its 1.04x scaled bounds
+    // stay strictly inside the horizontal ListView viewport.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    final Finder firstCard = find.ancestor(
+      of: find.text('Sweet Caroline (Karaoke)'),
+      matching: find.byType(TvFocusCard),
+    );
+    final Finder scaledCardBox = find
+        .descendant(
+          of: firstCard,
+          matching: find.byType(Container),
+        )
+        .first;
+    final RenderBox cardRenderBox =
+        tester.renderObject<RenderBox>(scaledCardBox);
+    final Rect scaledCardRect = MatrixUtils.transformRect(
+      cardRenderBox.getTransformTo(null),
+      Offset.zero & cardRenderBox.size,
+    );
+
+    final Finder railList = find.ancestor(
+      of: firstCard,
+      matching: find.byType(ListView),
+    );
+    final Rect railRect = tester.getRect(railList);
+
+    expect(scaledCardRect.left, greaterThanOrEqualTo(railRect.left));
+    expect(scaledCardRect.top, greaterThanOrEqualTo(railRect.top));
+    expect(scaledCardRect.bottom, lessThanOrEqualTo(railRect.bottom));
+    expect(scaledCardRect.right, lessThanOrEqualTo(railRect.right));
+
+    // 3. TvFocusCard no longer renders the 3.0dp interior top accent bar.
+    expect(
+      find.descendant(
+        of: find.byType(TvFocusCard),
+        matching: find.byWidgetPredicate(
+          (Widget w) =>
+              w is Positioned &&
+              w.top == 0 &&
+              w.left == 0 &&
+              w.right == 0 &&
+              w.child is Container &&
+              (w.child as Container).constraints?.maxHeight == 3.0,
+        ),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+      'Karaoke shelf plays directly with Lyrics OFF and Songs shelf plays directly with Lyrics ON',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Tap Karaoke Suggestions card -> plays immediately without TvSearchModal and Lyrics OFF.
+    await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.byType(LyricsOverlay), findsNothing);
+    expect(find.text('Lyrics: OFF'), findsOneWidget);
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'load' &&
+            (c.arguments as Map<Object?, Object?>)['lyricsActive'] == false,
+      ),
+      isTrue,
+    );
+
+    // Return to idle stage and tap a Songs card -> plays immediately with Lyrics ON.
+    await tester.tap(find.text('Stage'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.ensureVisible(find.text('Blinding Lights - The Weeknd'));
+    await tester.pump();
+    await tester.tap(find.text('Blinding Lights - The Weeknd'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    expect(find.byType(LyricsOverlay), findsOneWidget);
+    expect(find.text('Lyrics: ON'), findsOneWidget);
+    expect(
+      calls.any(
+        (MethodCall c) =>
+            c.method == 'load' &&
+            (c.arguments as Map<Object?, Object?>)['lyricsActive'] == true,
+      ),
+      isTrue,
+    );
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'home video card opens action dialog when queue is non-empty and Recent Plays plays directly',
+      (WidgetTester tester) async {
+    await testDb.saveSingerSongPref(
+      singerName: 'Alex',
+      videoId: 'rec-1',
+      title: 'Saved Classic Song',
+      semitoneOffset: -2,
+      tempoMultiplier: 1.0,
+      vocalCutDefault: false,
+      lyricsDefault: true,
+      channelName: 'Classic Channel',
+      durationSec: 195,
+      thumbnailUrl: 'https://example.invalid/rec1.jpg',
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(stageControllerProvider.notifier).hydrateFromDatabase();
+    await container.read(stageControllerProvider.notifier).enqueue(
+          const YoutubeTrack(
+            videoId: 'q-existing',
+            title: 'Already Queued',
+            channelName: 'Queue Channel',
+            durationSec: 200,
+            thumbnailUrl: 'https://example.invalid/q.jpg',
+          ),
+          playIfIdle: false,
+        );
+
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Recent Plays row renders the persisted entry.
+    await tester.ensureVisible(find.text('Saved Classic Song'));
+    await tester.pump();
+    expect(find.text('Saved Classic Song'), findsOneWidget);
+    expect(find.text('Key -2'), findsOneWidget);
+
+    // Selecting it while queue is non-empty opens the action dialog.
+    await tester.tap(find.text('Saved Classic Song'));
+    await tester.pump();
+    expect(find.text('Play Now'), findsOneWidget);
+    expect(find.text('Add to Queue'), findsOneWidget);
+    expect(find.text('Play Next'), findsOneWidget);
+
+    // Choose Play Now -> plays directly recalling Alex's saved -2 st and Lyrics ON.
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(TvSearchModal), findsNothing);
+    final StageState stageState = container.read(stageControllerProvider);
+    expect(stageState.currentTrack?.videoId, equals('rec-1'));
+    expect(stageState.currentTrack?.singerName, equals('Alex'));
+    expect(stageState.currentTrack?.semitoneOffset, equals(-2));
+    expect(stageState.currentTrack?.lyricsEnabled, isTrue);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+      'D-pad vertical traversal moves Header -> Karaoke -> Songs -> Recent Plays and back to Header',
+      (WidgetTester tester) async {
+    await testDb.saveSingerSongPref(
+      singerName: 'Sam',
+      videoId: 'rec-nav',
+      title: 'Nav Recent Track',
+      semitoneOffset: 0,
+      tempoMultiplier: 1.0,
+      vocalCutDefault: false,
+      lyricsDefault: false,
+      channelName: 'Nav Channel',
+      durationSec: 180,
+      thumbnailUrl: 'https://example.invalid/nav.jpg',
+    );
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(stageControllerProvider.notifier).hydrateFromDatabase();
+
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    String? focusedDebugLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+
+    // Starts on Search button in header.
+    expect(focusedDebugLabel(), equals('IdleSearchBtn'));
+
+    // DOWN -> Karaoke -> Songs -> Recent Plays.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(focusedDebugLabel(), equals('IdleKaraoke0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleSong0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleRecent0'));
+
+    // UP -> Songs -> Karaoke -> Header (scrolls back to top).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleSong0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleKaraoke0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(focusedDebugLabel(), equals('IdleSearchBtn'));
+    expect(find.text('Scan with your phone to queue a song'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Play Now from Search removes action dialog immediately without ghost or loading toast',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+    final int baselineFadeTransitions =
+        tester.widgetList(find.byType(FadeTransition)).length;
+
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.text('Bohemian Rhapsody (Karaoke)'));
+    await tester.pump();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('Play Now'), findsOneWidget);
+    expect(find.text('Add to Queue'), findsOneWidget);
+    expect(find.text('Play Next'), findsOneWidget);
+
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.text('Play Now'), findsNothing);
+    expect(find.text('Add to Queue'), findsNothing);
+    expect(find.text('Play Next'), findsNothing);
+    expect(find.textContaining('Loading '), findsNothing);
+    expect(
+      tester.widgetList(find.byType(FadeTransition)).length,
+      lessThanOrEqualTo(baselineFadeTransitions),
+    );
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+  });
+
+  testWidgets(
+      'buffering shows bare floating CircularProgressIndicator with no card or text',
+      (WidgetTester tester) async {
+    await pumpStage(tester);
+
+    await tester.tap(find.text('Search YouTube'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Bohemian');
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.tap(find.text('Bohemian Rhapsody (Karaoke)'));
+    await tester.pump();
+    await tester.tap(find.text('Play Now'));
+    await tester.pump();
+
+    player.value = const KaraokePlaybackState(
+      status: KaraokePlaybackStatus.buffering,
+      isPlaying: false,
+      positionMs: 0,
+      durationMs: 354000,
+    );
+    await tester.pump();
+
+    final Finder spinner = find.byType(CircularProgressIndicator);
+    expect(spinner, findsOneWidget);
+    expect(find.text('Buffering...'), findsNothing);
+    expect(find.text('Resolving YouTube stream...'), findsNothing);
+    expect(find.text('Refreshing expired stream...'), findsNothing);
+
+    // Ensure no decorated card Container wraps the loading spinner directly.
+    final Iterable<Container> ancestors = tester.widgetList<Container>(
+      find.ancestor(of: spinner, matching: find.byType(Container)),
+    );
+    for (final Container container in ancestors) {
+      expect(container.decoration, isNull);
+    }
+
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
   });
 }
 

@@ -111,6 +111,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
   String? _searchInitialQuery;
   String? _searchFocusVideoId;
   String? _searchFallbackFocusVideoId;
+  bool _searchFocusMaximize = false;
   _PlaybackOrigin _lastPlaybackOrigin = _PlaybackOrigin.home;
   _HomeShelfKind? _lastHomeShelf;
   String? _lastHomeSingerName;
@@ -342,6 +343,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
       return false;
     }
     if (state.isIdle || _isMinimized) {
+      if (_isMinimized && _focusNodeIfAttached(_homeMaximizeFocusNode)) {
+        return true;
+      }
       return _focusNodeIfAttached(_idleSearchFocusNode) ||
           _focusNodeIfAttached(_homeMaximizeFocusNode);
     }
@@ -452,6 +456,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
       _searchInitialQuery = initialQuery;
       _searchFocusVideoId = null;
       _searchFallbackFocusVideoId = null;
+      _searchFocusMaximize = false;
       _searchOpen = true;
       _drawerOpen = false;
       _settingsOpen = false;
@@ -465,6 +470,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
       _searchInitialQuery = null;
       _searchFocusVideoId = null;
       _searchFallbackFocusVideoId = null;
+      _searchFocusMaximize = false;
     });
     _restoreFocusAfterOverlayClosed();
   }
@@ -474,6 +480,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
       _isMinimized = false;
       _restoreLyricsOffOnMaximize = false;
       _searchOpen = false;
+      _searchFocusMaximize = false;
       _drawerOpen = false;
       _settingsOpen = false;
       _hudStepperAdjusting = false;
@@ -508,11 +515,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
       );
     }
 
-    final String? primaryVideoId =
-        state.currentTrack?.videoId ?? _lastPlayedVideoId;
-    final String? fallbackVideoId = _lastPlayedVideoId;
-    final String? currentSingerName = state.currentTrack?.singerName;
-
     if (_lastPlaybackOrigin == _PlaybackOrigin.search) {
       _pendingHomeReturnShelf = null;
       _pendingHomeReturnVideoId = null;
@@ -525,8 +527,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
         }
         _searchOpen = true;
         _searchInitialQuery = null;
-        _searchFocusVideoId = primaryVideoId;
-        _searchFallbackFocusVideoId = fallbackVideoId;
+        _searchFocusVideoId = null;
+        _searchFallbackFocusVideoId = null;
+        _searchFocusMaximize = true;
         _drawerOpen = false;
         _settingsOpen = false;
         _hudStepperAdjusting = false;
@@ -535,20 +538,29 @@ class _StageScreenState extends ConsumerState<StageScreen>
       return;
     }
 
-    _pendingHomeReturnShelf = _lastHomeShelf;
-    _pendingHomeReturnVideoId = primaryVideoId;
-    _pendingHomeReturnFallbackVideoId = fallbackVideoId;
-    _pendingHomeReturnSingerName = currentSingerName ?? _lastHomeSingerName;
+    _pendingHomeReturnShelf = null;
+    _pendingHomeReturnVideoId = null;
+    _pendingHomeReturnFallbackVideoId = null;
+    _pendingHomeReturnSingerName = null;
     setState(() {
       _isMinimized = true;
       _searchOpen = false;
+      _searchFocusMaximize = false;
       _drawerOpen = false;
       _settingsOpen = false;
       _hudStepperAdjusting = false;
       _videoSurfaceCreated = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _restoreHomeFocusAfterVideoExit();
+      if (mounted &&
+          _isMinimized &&
+          !_searchOpen &&
+          !_drawerOpen &&
+          !_settingsOpen) {
+        if (!_focusNodeIfAttached(_homeMaximizeFocusNode)) {
+          _focusNodeIfAttached(_idleSearchFocusNode);
+        }
+      }
     });
   }
 
@@ -562,6 +574,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
     setState(() {
       _isMinimized = false;
       _searchOpen = false;
+      _searchFocusMaximize = false;
       _drawerOpen = false;
       _settingsOpen = false;
       _hudStepperAdjusting = false;
@@ -622,6 +635,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
     if (state.isIdle || _isMinimized) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_drawerOpen && !_searchOpen && !_settingsOpen) {
+          if (_isMinimized && _focusNodeIfAttached(_homeMaximizeFocusNode)) {
+            return;
+          }
           _idleSearchFocusNode.requestFocus();
         }
       });
@@ -737,6 +753,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
         _searchInitialQuery = null;
         _searchFocusVideoId = primaryVideoId;
         _searchFallbackFocusVideoId = fallbackVideoId;
+        _searchFocusMaximize = false;
         _drawerOpen = false;
         _settingsOpen = false;
         _hudStepperAdjusting = false;
@@ -770,7 +787,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
         _searchOpen ||
         _drawerOpen ||
         _settingsOpen ||
-        (!ref.read(stageControllerProvider).isIdle && !_isMinimized)) {
+        !ref.read(stageControllerProvider).isIdle) {
       return;
     }
     final _HomeShelfKind? preferredShelf = _pendingHomeReturnShelf;
@@ -1161,17 +1178,32 @@ class _StageScreenState extends ConsumerState<StageScreen>
           _veilActive = false;
           _veilController.value = 0.0;
         }
+        final bool wasMinimized = _isMinimized;
         if (_isMinimized ||
+            _searchFocusMaximize ||
             _restoreLyricsOffOnMaximize ||
             !_hudVisible ||
             _hudStepperAdjusting ||
             _videoSurfaceCreated) {
           setState(() {
             _isMinimized = false;
+            _searchFocusMaximize = false;
             _restoreLyricsOffOnMaximize = false;
             _hudVisible = true;
             _hudStepperAdjusting = false;
             _videoSurfaceCreated = false;
+          });
+        }
+        if (wasMinimized) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                ref.read(stageControllerProvider).isIdle &&
+                !_isMinimized &&
+                !_searchOpen &&
+                !_drawerOpen &&
+                !_settingsOpen) {
+              _focusNodeIfAttached(_idleSearchFocusNode);
+            }
           });
         }
       } else if (prevTrackId != next.currentTrack?.id && !next.isIdle) {
@@ -1197,6 +1229,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
             _isMinimized = false;
             _restoreLyricsOffOnMaximize = false;
             _searchOpen = false;
+            _searchFocusMaximize = false;
             _drawerOpen = false;
             _settingsOpen = false;
             _hudStepperAdjusting = false;
@@ -1584,6 +1617,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
             initialQuery: _searchInitialQuery,
             initialFocusVideoId: _searchFocusVideoId,
             fallbackFocusVideoId: _searchFallbackFocusVideoId,
+            initialFocusMaximize: _searchFocusMaximize,
             isMinimized: _isMinimized,
             onMaximize: _isMinimized ? _maximizePlayer : null,
             onTrackPlaybackStarted: _recordSearchPlaybackOrigin,
@@ -1647,10 +1681,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
                       decoration: BoxDecoration(
                         color: theme.hudSurfaceElevated,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: theme.focusAccent,
-                          width: 2.5,
-                        ),
                       ),
                       child: Text(
                         _toastMessage!,
@@ -1950,6 +1980,7 @@ class _StageScreenState extends ConsumerState<StageScreen>
                             semanticLabel: 'Maximize video player',
                             icon: Icons.open_in_full_rounded,
                             variant: TvButtonVariant.primary,
+                            autofocus: true,
                             selected: true,
                             compact: true,
                             expand: true,
@@ -1974,10 +2005,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
                               ],
                             ),
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: theme.focusAccent,
-                              width: 1.5,
-                            ),
                           ),
                           child: Icon(
                             Icons.mic_external_on_rounded,
@@ -2037,10 +2064,9 @@ class _StageScreenState extends ConsumerState<StageScreen>
                                   icon: Icons.search_rounded,
                                   variant: TvButtonVariant.primary,
                                   compact: true,
-                                  autofocus:
+                                  autofocus: !_isMinimized &&
                                       _pendingHomeReturnVideoId == null &&
-                                          _pendingHomeReturnFallbackVideoId ==
-                                              null,
+                                      _pendingHomeReturnFallbackVideoId == null,
                                   selected: true,
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 11,
@@ -2107,193 +2133,141 @@ class _StageScreenState extends ConsumerState<StageScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        // Guest QR / Solo TV Hero Card (non-focusable, scrolls up)
-                        ExcludeFocus(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 22,
-                              vertical: 12,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: <Color>[
-                                  theme.heroCardGradientStart,
-                                  theme.heroCardGradientEnd,
-                                ],
+                        if (remoteEnabled) ...<Widget>[
+                          // Guest QR Hero Card (non-focusable, scrolls up)
+                          ExcludeFocus(
+                            child: Container(
+                              key: const ValueKey<String>(
+                                'idle_phone_remote_hero',
                               ),
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: theme.hudBorderStrong,
-                                width: 1.2,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 12,
                               ),
-                            ),
-                            child: Row(
-                              children: <Widget>[
-                                // Left: QR Code OR Solo TV icon block
-                                if (!remoteEnabled)
-                                  Container(
-                                    width: 118,
-                                    height: 118,
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: theme.stageBackground,
-                                      borderRadius: BorderRadius.circular(13),
-                                      border: Border.all(
-                                        color: theme.hudBorder,
-                                        width: 1.2,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: <Color>[
+                                    theme.heroCardGradientStart,
+                                    theme.heroCardGradientEnd,
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  // Left: QR Code OR waiting/error status block
+                                  if (serverUrl != null)
+                                    Container(
+                                      padding: const EdgeInsets.all(7),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(13),
+                                      ),
+                                      child: QrImageView(
+                                        data: serverUrl,
+                                        version: QrVersions.auto,
+                                        size: 104,
+                                        padding: EdgeInsets.zero,
+                                        backgroundColor: Colors.white,
+                                      ),
+                                    )
+                                  else
+                                    Container(
+                                      width: 118,
+                                      height: 118,
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: theme.stageBackground,
+                                        borderRadius: BorderRadius.circular(13),
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: <Widget>[
+                                          Icon(
+                                            serverInfo.errorMessage != null
+                                                ? Icons.wifi_off_rounded
+                                                : Icons.wifi_find_rounded,
+                                            color:
+                                                serverInfo.errorMessage != null
+                                                    ? theme.statusRed
+                                                    : theme.focusAccent,
+                                            size: 28,
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            serverInfo.errorMessage ??
+                                                'Waiting for Wi-Fi / LAN IP...',
+                                            textAlign: TextAlign.center,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: theme.textMuted,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              height: 1.2,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: <Widget>[
-                                        Icon(
-                                          Icons.phonelink_off_rounded,
-                                          color: theme.focusAccent,
-                                          size: 30,
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          'Solo TV Mode',
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: theme.textMuted,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            height: 1.2,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                else if (serverUrl != null)
-                                  Container(
-                                    padding: const EdgeInsets.all(7),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(13),
-                                    ),
-                                    child: QrImageView(
-                                      data: serverUrl,
-                                      version: QrVersions.auto,
-                                      size: 104,
-                                      padding: EdgeInsets.zero,
-                                      backgroundColor: Colors.white,
-                                    ),
-                                  )
-                                else
-                                  Container(
-                                    width: 118,
-                                    height: 118,
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: theme.stageBackground,
-                                      borderRadius: BorderRadius.circular(13),
-                                      border: Border.all(
-                                        color: theme.hudBorder,
-                                        width: 1.2,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: <Widget>[
-                                        Icon(
-                                          serverInfo.errorMessage != null
-                                              ? Icons.wifi_off_rounded
-                                              : Icons.wifi_find_rounded,
-                                          color: serverInfo.errorMessage != null
-                                              ? theme.statusRed
-                                              : theme.focusAccent,
-                                          size: 28,
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          serverInfo.errorMessage ??
-                                              'Waiting for Wi-Fi / LAN IP...',
-                                          textAlign: TextAlign.center,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: theme.textMuted,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                            height: 1.2,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                const SizedBox(width: 22),
+                                  const SizedBox(width: 22),
 
-                                // Right: Clear welcome copy, LAN link, and remote hints
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: theme.focusSurface,
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                          border: Border.all(
-                                            color: theme.selectedBorder,
-                                            width: 1.0,
+                                  // Right: Clear welcome copy, LAN link, and remote hints
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: theme.focusSurface,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            'GUEST PHONE REMOTE',
+                                            style: TextStyle(
+                                              color: theme.focusAccent,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.9,
+                                            ),
                                           ),
                                         ),
-                                        child: Text(
-                                          remoteEnabled
-                                              ? 'GUEST PHONE REMOTE'
-                                              : 'SOLO TV MODE',
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          'Scan with your phone to queue a song',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            color: theme.focusAccent,
-                                            fontSize: 10,
+                                            color: theme.textPrimary,
+                                            fontSize: 19,
                                             fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.9,
+                                            height: 1.15,
+                                            letterSpacing: -0.2,
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        remoteEnabled
-                                            ? 'Scan with your phone to queue a song'
-                                            : 'Phone Remote Off',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: theme.textPrimary,
-                                          fontSize: 19,
-                                          fontWeight: FontWeight.w800,
-                                          height: 1.15,
-                                          letterSpacing: -0.2,
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          serverUrl != null
+                                              ? 'Same Wi-Fi, no app install required. Or open this link on any phone:'
+                                              : 'Connect this TV to Wi-Fi so guests can scan and control the stage.',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: theme.textSecondary,
+                                            fontSize: 12,
+                                            height: 1.2,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        !remoteEnabled
-                                            ? 'Control everything with your TV remote. Re-enable anytime in Settings > Phone Remote.'
-                                            : serverUrl != null
-                                                ? 'Same Wi-Fi, no app install required. Or open this link on any phone:'
-                                                : 'Connect this TV to Wi-Fi so guests can scan and control the stage.',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: theme.textSecondary,
-                                          fontSize: 12,
-                                          height: 1.2,
-                                        ),
-                                      ),
-                                      if (remoteEnabled) ...<Widget>[
                                         const SizedBox(height: 7),
                                         Wrap(
                                           spacing: 8,
@@ -2311,12 +2285,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
                                                 color: theme.stageBackground,
                                                 borderRadius:
                                                     BorderRadius.circular(9),
-                                                border: Border.all(
-                                                  color: serverUrl != null
-                                                      ? theme.selectedBorder
-                                                      : theme.hudBorder,
-                                                  width: 1.2,
-                                                ),
                                               ),
                                               child: Row(
                                                 mainAxisSize: MainAxisSize.min,
@@ -2368,12 +2336,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
                                                   color: theme.stageBackground,
                                                   borderRadius:
                                                       BorderRadius.circular(9),
-                                                  border: Border.all(
-                                                    color: guestCount > 0
-                                                        ? theme.statusGreen
-                                                        : theme.hudBorder,
-                                                    width: 1.2,
-                                                  ),
                                                 ),
                                                 child: Row(
                                                   mainAxisSize:
@@ -2407,41 +2369,42 @@ class _StageScreenState extends ConsumerState<StageScreen>
                                               ),
                                           ],
                                         ),
-                                      ],
-                                      if (settings.showRemoteHints) ...<Widget>[
-                                        const SizedBox(height: 8),
-                                        TvKeycapHintBar(
-                                          spacing: 12,
-                                          items: <TvKeycapItem>[
-                                            const TvKeycapItem(
-                                              keyLabel: 'OK',
-                                              actionLabel: 'HUD',
-                                            ),
-                                            if (settings.quickKeyStepEnabled)
+                                        if (settings
+                                            .showRemoteHints) ...<Widget>[
+                                          const SizedBox(height: 8),
+                                          TvKeycapHintBar(
+                                            spacing: 12,
+                                            items: <TvKeycapItem>[
                                               const TvKeycapItem(
-                                                keyLabel: '▲/▼',
-                                                actionLabel: 'Key ±1',
+                                                keyLabel: 'OK',
+                                                actionLabel: 'HUD',
                                               ),
-                                            TvKeycapItem(
-                                              keyLabel: '◄/►',
-                                              actionLabel:
-                                                  'Seek ±${settings.seekStepSeconds}s',
-                                            ),
-                                            const TvKeycapItem(
-                                              keyLabel: 'MENU',
-                                              actionLabel: 'Controls',
-                                            ),
-                                          ],
-                                        ),
+                                              if (settings.quickKeyStepEnabled)
+                                                const TvKeycapItem(
+                                                  keyLabel: '▲/▼',
+                                                  actionLabel: 'Key ±1',
+                                                ),
+                                              TvKeycapItem(
+                                                keyLabel: '◄/►',
+                                                actionLabel:
+                                                    'Seek ±${settings.seekStepSeconds}s',
+                                              ),
+                                              const TvKeycapItem(
+                                                keyLabel: 'MENU',
+                                                actionLabel: 'Controls',
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 14),
+                          const SizedBox(height: 14),
+                        ],
 
                         // Row 1: Karaoke Suggestions (Lyrics default OFF)
                         HomeVideoShelf(
@@ -2630,7 +2593,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
           decoration: BoxDecoration(
             color: theme.hudSurfaceElevated,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: theme.statusRed, width: 1.8),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2700,7 +2662,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
       decoration: BoxDecoration(
         color: theme.cornerBadgeSurface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2855,7 +2816,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
         decoration: BoxDecoration(
           color: theme.hudSurface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: theme.hudBorder, width: 1.2),
         ),
         child: Row(
           children: <Widget>[
@@ -3023,7 +2983,6 @@ class _StageScreenState extends ConsumerState<StageScreen>
         decoration: BoxDecoration(
           color: theme.hudSurface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: theme.hudBorder, width: 1.2),
         ),
         child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3466,9 +3425,8 @@ class _HudPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: theme.stageBackground,
+        color: Color.alphaBlend(color.withAlpha(24), theme.stageBackground),
         borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color, width: 1.2),
       ),
       child: Text(
         label,

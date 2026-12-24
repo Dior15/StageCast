@@ -886,6 +886,130 @@ void main() {
   });
 
   testWidgets(
+      'removes Idle Phone Remote hero when web server is off and restores it when re-enabled',
+      (WidgetTester tester) async {
+    const RemoteServerInfo info = RemoteServerInfo(
+      isRunning: true,
+      lanIp: '192.168.1.42',
+      port: 8080,
+      connectedClients: 0,
+    );
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final MemorySettingsStorage storage = MemorySettingsStorage();
+    await storage.save(
+      const AppSettings(
+        remoteServerEnabled: false,
+      ).toJson(),
+    );
+
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        streamExtractorProvider.overrideWithValue(fakeExtractor),
+        lyricsRepositoryProvider
+            .overrideWithValue(_WidgetFakeLyricsRepository()),
+        appDatabaseProvider.overrideWithValue(testDb),
+        karaokePlayerControllerProvider.overrideWithValue(player),
+        settingsStorageProvider.overrideWithValue(storage),
+        localRemoteServerProvider.overrideWith(
+          (Ref ref) => _NoopLocalRemoteServer(
+            extractor: fakeExtractor,
+            stageController: ref.read(stageControllerProvider.notifier),
+            readStageState: () => ref.read(stageControllerProvider),
+          ),
+        ),
+        remoteServerInfoProvider.overrideWith(
+          () => _FixedServerInfoNotifier(info),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(appSettingsProvider.notifier).hydrate();
+    await container
+        .read(stageControllerProvider.notifier)
+        .applySavedSettings(container.read(appSettingsProvider));
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: const StageScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // Hero card and all Phone Remote / Solo TV copy are completely absent.
+    expect(
+      find.byKey(const ValueKey<String>('idle_phone_remote_hero')),
+      findsNothing,
+    );
+    expect(find.text('GUEST PHONE REMOTE'), findsNothing);
+    expect(find.text('SOLO TV MODE'), findsNothing);
+    expect(find.text('Phone Remote Off'), findsNothing);
+    expect(find.text('Scan with your phone to queue a song'), findsNothing);
+    expect(find.byType(QrImageView), findsNothing);
+
+    // Shelves render directly below the header bar.
+    expect(find.text('KARAOKE SUGGESTIONS'), findsOneWidget);
+    expect(find.text('SONGS'), findsOneWidget);
+    final double offTopY =
+        tester.getTopLeft(find.text('KARAOKE SUGGESTIONS')).dy;
+
+    // D-pad vertical navigation works cleanly without the hero.
+    String? focusedDebugLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+    expect(focusedDebugLabel(), equals('IdleSearchBtn'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(focusedDebugLabel(), equals('IdleKaraoke0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleSong0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(focusedDebugLabel(), equals('IdleKaraoke0'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(focusedDebugLabel(), equals('IdleSearchBtn'));
+
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.byType(Opacity), findsNothing);
+    expect(find.byType(AnimatedOpacity), findsNothing);
+
+    // Re-enabling the server restores the hero card and pushes shelves down.
+    await container
+        .read(appSettingsProvider.notifier)
+        .setRemoteServerEnabled(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.byKey(const ValueKey<String>('idle_phone_remote_hero')),
+      findsOneWidget,
+    );
+    expect(find.text('Scan with your phone to queue a song'), findsOneWidget);
+    expect(find.byType(QrImageView), findsOneWidget);
+    final double onTopY =
+        tester.getTopLeft(find.text('KARAOKE SUGGESTIONS')).dy;
+    expect(onTopY, greaterThan(offTopY));
+
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
       'LyricsOverlay renders #B3000000 bar, 36sp/24sp lines, syncs cleanly, and uses zero blur/Opacity',
       (WidgetTester tester) async {
     await pumpStage(tester);
@@ -2877,9 +3001,33 @@ void main() {
         isTrue,
       );
 
-      // Home logo/name replaced by Maximize button.
+      // Home logo/name replaced by Maximize button and focused.
       expect(find.text('StageCast TV'), findsNothing);
       expect(find.text('Maximize'), findsOneWidget);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('HomeMaximizeBtn'),
+      );
+
+      // Verify D-pad traversal from Maximize across top bar and down to shelves.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('IdleSearchBtn'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('HomeMaximizeBtn'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('IdleKaraoke0'),
+      );
 
       // Docked LyricsOverlay is shown at bottom at full-player font size (36sp / 24sp).
       final Finder lyricsFinder = find.byType(LyricsOverlay);
@@ -2968,10 +3116,15 @@ void main() {
           .style
           ?.fontSize;
 
-      // Minimize -> docked lyrics should match full-player font sizes.
+      // Minimize -> focus goes to Home Maximize button, docked lyrics match full-player font sizes.
       await tester.tap(find.text('Minimize'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
+
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('HomeMaximizeBtn'),
+      );
 
       final Finder dockedLyricsFinder = find.byType(LyricsOverlay);
       expect(dockedLyricsFinder, findsOneWidget);
@@ -3075,6 +3228,30 @@ void main() {
         ),
       );
       expect(maximizeRect.right, lessThan(searchFieldRect.left));
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('TvSearchMaximizeBtn'),
+      );
+
+      // Verify D-pad traversal from Search Maximize button.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('TvSearchBar'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('TvSearchMaximizeBtn'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('TvSearchFirstResult'),
+      );
 
       final Rect lyricsRect =
           globalRectOf(tester, find.byType(LyricsOverlay));
@@ -3198,6 +3375,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
 
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('HomeMaximizeBtn'),
+      );
+
       // Queue second Karaoke song (defaults to Lyrics OFF).
       await tester.ensureVisible(find.text('Mr. Brightside (Karaoke)'));
       await tester.pump();
@@ -3263,6 +3445,10 @@ void main() {
       expect(find.text('Maximize'), findsNothing);
       expect(find.text('StageCast TV'), findsOneWidget);
       expect(find.byType(LyricsOverlay), findsNothing);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        equals('IdleSearchBtn'),
+      );
 
       await tester.pump(const Duration(seconds: 6));
     });
@@ -3996,6 +4182,383 @@ void main() {
         },
       );
     }
+  });
+
+  group('Docked LyricsOverlay fixed-height auto-fit', () {
+    const String shortLine = 'Short line';
+    // 36 chars => ~1303px wide in Ahem 36sp test font (~85% scale on 1128px width),
+    // exercising Tier 2 single-line auto-fit.
+    const String moderateLine = 'I wanna let my hair down (yeah yeah)';
+    const String veryLongLine =
+        'This is an extraordinarily long lyric line that definitely exceeds the seventy-two percent single-line width threshold even on a wide screen with room to spare right now';
+    const String nextLine = 'While I am staring down your face';
+
+    SyncedLyrics buildLyrics(String activeText, {int startMs = 0}) {
+      final List<String> rawWords = activeText.split(' ');
+      final List<LyricWord> words = <LyricWord>[];
+      int cursor = startMs;
+      for (int i = 0; i < rawWords.length; i++) {
+        final String token = i == rawWords.length - 1
+            ? rawWords[i]
+            : '${rawWords[i]} ';
+        words.add(
+          LyricWord(text: token, startMs: cursor, endMs: cursor + 200),
+        );
+        cursor += 200;
+      }
+      return SyncedLyrics(
+        trackName: 'Fit Test',
+        artistName: 'Tester',
+        lines: <LyricLine>[
+          LyricLine(timestampMs: startMs, text: activeText, words: words),
+          LyricLine(timestampMs: startMs + 10000, text: nextLine),
+        ],
+      );
+    }
+
+    Future<void> pumpDockedStandalone(
+      WidgetTester tester, {
+      required SyncedLyrics? lyrics,
+      required bool isLoading,
+      required int positionMs,
+      required LyricsHighlightMode mode,
+      required double textScale,
+    }) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Scaffold(
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const Expanded(
+                  child: SizedBox(key: ValueKey<String>('docked_workspace')),
+                ),
+                LyricsOverlay(
+                  docked: true,
+                  lyrics: lyrics,
+                  isLoading: isLoading,
+                  positionMs: positionMs,
+                  isPlaying: false,
+                  tempo: 1.0,
+                  hudVisible: false,
+                  textScale: textScale,
+                  highlightMode: mode,
+                  showCountdownDots: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Text findActiveTextWidget(
+      WidgetTester tester,
+      String expectedText,
+      LyricsHighlightMode mode,
+    ) {
+      final Finder overlay = find.byType(LyricsOverlay);
+      if (mode == LyricsHighlightMode.word) {
+        return tester
+            .widgetList<Text>(
+              find.descendant(
+                of: overlay,
+                matching: find.byType(Text),
+              ),
+            )
+            .firstWhere(
+              (Text t) => t.textSpan?.toPlainText() == expectedText,
+            );
+      }
+      return tester.widget<Text>(
+        find.descendant(of: overlay, matching: find.text(expectedText)),
+      );
+    }
+
+    for (final LyricsHighlightMode mode in LyricsHighlightMode.values) {
+      testWidgets(
+          'keeps constant docked height and workspace rect across all states (${mode.name})',
+          (WidgetTester tester) async {
+        // Loading state
+        await pumpDockedStandalone(
+          tester,
+          lyrics: null,
+          isLoading: true,
+          positionMs: 0,
+          mode: mode,
+          textScale: 1.0,
+        );
+        expect(tester.takeException(), isNull);
+        final Rect loadingOverlayRect =
+            tester.getRect(find.byType(LyricsOverlay));
+        final Rect loadingWorkspaceRect =
+            tester.getRect(find.byKey(const ValueKey<String>('docked_workspace')));
+
+        // Countdown dots (before first line at 3500ms)
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(shortLine, startMs: 3500),
+          isLoading: false,
+          positionMs: 1200,
+          mode: mode,
+          textScale: 1.0,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getRect(find.byType(LyricsOverlay)).height,
+          equals(loadingOverlayRect.height),
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey<String>('docked_workspace'))),
+          equals(loadingWorkspaceRect),
+        );
+
+        // Tier 1: short 1-line lyric stays at exact 36.0 / 24.0
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(shortLine),
+          isLoading: false,
+          positionMs: 100,
+          mode: mode,
+          textScale: 1.0,
+        );
+        expect(tester.takeException(), isNull);
+        final Text shortActive = findActiveTextWidget(tester, shortLine, mode);
+        final Text shortNext = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(LyricsOverlay),
+            matching: find.text(nextLine),
+          ),
+        );
+        expect(shortActive.maxLines, equals(1));
+        expect(shortActive.style?.fontSize, equals(36.0));
+        expect(shortNext.style?.fontSize, equals(24.0));
+        expect(
+          tester.getRect(find.byType(LyricsOverlay)).height,
+          equals(loadingOverlayRect.height),
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey<String>('docked_workspace'))),
+          equals(loadingWorkspaceRect),
+        );
+
+        // Tier 2: moderately long lyric scales down on 1 line (between 72% and 100%)
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(moderateLine),
+          isLoading: false,
+          positionMs: 100,
+          mode: mode,
+          textScale: 1.0,
+        );
+        expect(tester.takeException(), isNull);
+        final Text moderateActive =
+            findActiveTextWidget(tester, moderateLine, mode);
+        expect(moderateActive.maxLines, equals(1));
+        final double moderateFontSize = moderateActive.style?.fontSize ?? 0.0;
+        expect(moderateFontSize, lessThan(36.0));
+        expect(moderateFontSize, greaterThanOrEqualTo(36.0 * 0.72));
+        expect(
+          tester.getRect(find.byType(LyricsOverlay)).height,
+          equals(loadingOverlayRect.height),
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey<String>('docked_workspace'))),
+          equals(loadingWorkspaceRect),
+        );
+
+        // Tier 3: very long lyric falls back to compact 2-line inside same fixed height
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(veryLongLine),
+          isLoading: false,
+          positionMs: 100,
+          mode: mode,
+          textScale: 1.0,
+        );
+        expect(tester.takeException(), isNull);
+        final Text longActive =
+            findActiveTextWidget(tester, veryLongLine, mode);
+        final Text longNext = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(LyricsOverlay),
+            matching: find.text(nextLine),
+          ),
+        );
+        expect(longActive.maxLines, equals(2));
+        expect(longActive.style?.fontSize, closeTo(36.0 * 0.66, 0.01));
+        expect(longNext.style?.fontSize, closeTo(24.0 * 0.82, 0.01));
+        expect(
+          tester.getRect(find.byType(LyricsOverlay)).height,
+          equals(loadingOverlayRect.height),
+        );
+        expect(
+          tester.getRect(find.byKey(const ValueKey<String>('docked_workspace'))),
+          equals(loadingWorkspaceRect),
+        );
+      });
+    }
+
+    for (final double scale in kLyricsScalePresets) {
+      testWidgets(
+          'keeps constant docked height across short/long lines at textScale $scale',
+          (WidgetTester tester) async {
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(shortLine),
+          isLoading: false,
+          positionMs: 100,
+          mode: LyricsHighlightMode.sweep,
+          textScale: scale,
+        );
+        expect(tester.takeException(), isNull);
+        final double shortHeight =
+            tester.getRect(find.byType(LyricsOverlay)).height;
+        final Rect shortWorkspace = tester
+            .getRect(find.byKey(const ValueKey<String>('docked_workspace')));
+
+        await pumpDockedStandalone(
+          tester,
+          lyrics: buildLyrics(veryLongLine),
+          isLoading: false,
+          positionMs: 100,
+          mode: LyricsHighlightMode.sweep,
+          textScale: scale,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getRect(find.byType(LyricsOverlay)).height,
+          equals(shortHeight),
+        );
+        expect(
+          tester
+              .getRect(find.byKey(const ValueKey<String>('docked_workspace'))),
+          equals(shortWorkspace),
+        );
+      });
+    }
+
+    testWidgets(
+        'minimized StageScreen workspace rect stays fixed as lyrics advance from short to very long line',
+        (WidgetTester tester) async {
+      final SyncedLyrics changingLyrics = SyncedLyrics(
+        trackName: 'Sweet Caroline',
+        artistName: 'Neil Diamond',
+        lines: const <LyricLine>[
+          LyricLine(timestampMs: 0, text: shortLine),
+          LyricLine(timestampMs: 2000, text: veryLongLine),
+          LyricLine(timestampMs: 6000, text: nextLine),
+        ],
+      );
+
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            streamExtractorProvider.overrideWithValue(fakeExtractor),
+            lyricsRepositoryProvider.overrideWithValue(
+              _FixedWordSyncedLyricsRepository(changingLyrics),
+            ),
+            appDatabaseProvider.overrideWithValue(testDb),
+            karaokePlayerControllerProvider.overrideWithValue(player),
+            settingsStorageProvider
+                .overrideWithValue(MemorySettingsStorage()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: const StageScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.text('Sweet Caroline (Karaoke)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Minimize'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final double shortHeight =
+          tester.getRect(find.byType(LyricsOverlay)).height;
+      final Rect shortNavRect =
+          tester.getRect(find.byType(Navigator).last);
+
+      // Advance to the very long line via the player position stream.
+      player.value = player.value.copyWith(positionMs: 2500);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getRect(find.byType(LyricsOverlay)).height,
+        equals(shortHeight),
+      );
+      expect(
+        tester.getRect(find.byType(Navigator).last),
+        equals(shortNavRect),
+      );
+
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets(
+        'fullscreen LyricsOverlay (docked: false) still wraps long lines at full 36sp / 24sp',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: Scaffold(
+            body: Stack(
+              children: <Widget>[
+                LyricsOverlay(
+                  docked: false,
+                  lyrics: buildLyrics(veryLongLine),
+                  isLoading: false,
+                  positionMs: 100,
+                  isPlaying: false,
+                  tempo: 1.0,
+                  hudVisible: false,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final Text active = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(LyricsOverlay),
+          matching: find.text(veryLongLine),
+        ),
+      );
+      final Text next = tester.widget<Text>(
+        find.descendant(
+          of: find.byType(LyricsOverlay),
+          matching: find.text(nextLine),
+        ),
+      );
+      expect(active.maxLines, equals(2));
+      expect(active.style?.fontSize, equals(36.0));
+      expect(next.style?.fontSize, equals(24.0));
+    });
   });
 }
 

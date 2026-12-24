@@ -65,13 +65,13 @@ const Duration kPreloadedStreamMaxAge = Duration(minutes: 30);
 const int kMaxCdnPlaybackRetries = 2;
 
 /// Midnight Lounge Stage color tokens (no BackdropFilter / Opacity layers).
-const Color kStageBackground = Color(0xFF080B12);
+const Color kStageBackground = Color(0xFF03050A);
 const Color kStageSurface = Color(0xFF111726);
 const Color kStageSurfaceElevated = Color(0xFF182135);
 const Color kHudSurface = Color(0xE60B101B);
 const Color kHudSurfaceElevated = Color(0xF2121929);
 const Color kCornerBadgeSurface = Color(0xB30B101B);
-const Color kModalBackdrop = Color(0xF0080B12);
+const Color kModalBackdrop = Color(0xF203050A);
 const Color kHudBorder = Color(0x28FFFFFF);
 const Color kHudBorderStrong = Color(0x45FFFFFF);
 const Color kFocusCyan = Color(0xFF00E5FF);

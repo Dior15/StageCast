@@ -284,12 +284,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
                     ? theme.focusSurface
                     : theme.stageSurfaceElevated,
                 borderRadius: BorderRadius.circular(5),
-                border: Border.all(
-                  color: widget.defaultChipAccent != null
-                      ? theme.selectedBorder
-                      : theme.hudBorder,
-                  width: 1.0,
-                ),
               ),
               child: Text(
                 widget.defaultChipLabel,
@@ -352,7 +346,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
             decoration: BoxDecoration(
               color: theme.stageSurfaceElevated,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: theme.statusRed, width: 1.2),
             ),
             child: Row(
               children: <Widget>[
@@ -401,7 +394,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
           decoration: BoxDecoration(
             color: theme.stageSurface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: theme.hudBorder, width: 1.0),
           ),
           child: Row(
             children: <Widget>[
@@ -457,9 +449,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
             final bool isInQueue =
                 widget.queuedVideoIds.contains(item.track.videoId);
             final String badgeText = isInQueue ? 'IN QUEUE' : item.badgeLabel;
-            final Color badgeBorder = isInQueue
-                ? theme.focusAccent
-                : (item.badgeAccent ?? theme.hudBorderStrong);
             final Color badgeFg = isInQueue
                 ? theme.focusAccent
                 : (item.badgeAccent ?? theme.textPrimary);
@@ -509,10 +498,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
                                         ? theme.focusSurface.withAlpha(235)
                                         : const Color(0xD9080B12),
                                     borderRadius: BorderRadius.circular(5),
-                                    border: Border.all(
-                                      color: badgeBorder,
-                                      width: 1.0,
-                                    ),
                                   ),
                                   child: Text(
                                     badgeText,
@@ -535,10 +520,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
                                       decoration: BoxDecoration(
                                         color: theme.focusSurface.withAlpha(235),
                                         borderRadius: BorderRadius.circular(5),
-                                        border: Border.all(
-                                          color: theme.selectedBorder,
-                                          width: 1.0,
-                                        ),
                                       ),
                                       child: Text(
                                         item.secondaryBadge!,
@@ -672,12 +653,8 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: theme.stageSurface,
+                  color: theme.dangerSurface,
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: theme.statusRed,
-                    width: 1.5,
-                  ),
                 ),
                 child: Icon(
                   Icons.refresh_rounded,
@@ -715,10 +692,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
                 decoration: BoxDecoration(
                   color: theme.focusSurface,
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: theme.selectedBorder,
-                    width: 1.5,
-                  ),
                 ),
                 child: Icon(
                   Icons.add_rounded,
@@ -760,7 +733,6 @@ class HomeVideoShelfState extends State<HomeVideoShelf> {
       decoration: BoxDecoration(
         color: theme.stageSurfaceElevated,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

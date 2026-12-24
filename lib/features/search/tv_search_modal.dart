@@ -30,6 +30,7 @@ class TvSearchModal extends ConsumerStatefulWidget {
     this.initialQuery,
     this.initialFocusVideoId,
     this.fallbackFocusVideoId,
+    this.initialFocusMaximize = false,
     this.onTrackPlaybackStarted,
     this.onMaximize,
     this.isMinimized = false,
@@ -40,6 +41,7 @@ class TvSearchModal extends ConsumerStatefulWidget {
   final String? initialQuery;
   final String? initialFocusVideoId;
   final String? fallbackFocusVideoId;
+  final bool initialFocusMaximize;
   final ValueChanged<YoutubeTrack>? onTrackPlaybackStarted;
   final VoidCallback? onMaximize;
   final bool isMinimized;
@@ -105,7 +107,10 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     _pendingFocusVideoId = widget.initialFocusVideoId;
     _pendingFallbackFocusVideoId = widget.fallbackFocusVideoId;
     final String explicitInitial = widget.initialQuery?.trim() ?? '';
+    final bool focusMaximize =
+        widget.initialFocusMaximize && widget.onMaximize != null;
     _initialAutoEdit =
+        !focusMaximize &&
         explicitInitial.isEmpty &&
         _pendingFocusVideoId == null &&
         _pendingFallbackFocusVideoId == null;
@@ -120,7 +125,13 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
     _searchBarFocusNode.addListener(_onBarFocusChange);
     _searchFieldFocusNode.addListener(_onFieldFocusChange);
 
-    if (explicitInitial.isNotEmpty) {
+    if (focusMaximize) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusNodeIfAttached(_maximizeBtnFocusNode);
+        }
+      });
+    } else if (explicitInitial.isNotEmpty) {
       _autoFocusFirstResultOnLoad = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -132,6 +143,22 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _restoreResultFocus();
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant TvSearchModal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onMaximize != null && widget.onMaximize == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final FocusNode? primary = FocusManager.instance.primaryFocus;
+        if (primary == null ||
+            primary == _maximizeBtnFocusNode ||
+            primary.context == null) {
+          _focusNodeIfAttached(_searchBarFocusNode);
         }
       });
     }
@@ -610,6 +637,7 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                     semanticLabel: 'Maximize video player',
                     icon: Icons.open_in_full_rounded,
                     variant: TvButtonVariant.primary,
+                    autofocus: widget.initialFocusMaximize,
                     selected: true,
                     compact: true,
                     minHeight: _kTopBarItemHeight,
@@ -655,12 +683,9 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                           border: Border.all(
                             color: (_barFocused || _fieldFocused)
                                 ? theme.focusAccent
-                                : theme.hudBorderStrong,
-                            width: (_barFocused || _fieldFocused) ? 3.0 : 1.5,
+                                : theme.focusAccent.withAlpha(0),
+                            width: 3.0,
                           ),
-                        ),
-                        padding: EdgeInsets.all(
-                          (_barFocused || _fieldFocused) ? 0.0 : 1.5,
                         ),
                         child: IgnorePointer(
                           ignoring: !_isEditingQuery,
@@ -841,7 +866,6 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
           decoration: BoxDecoration(
             color: theme.hudSurfaceElevated,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: theme.statusRed, width: 1.5),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1138,12 +1162,6 @@ class _TvSearchModalState extends ConsumerState<TvSearchModal> {
                                         )
                                       : theme.focusSurface.withAlpha(230),
                                   borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(
-                                    color: isPlayingNow
-                                        ? theme.statusGreen
-                                        : theme.focusAccent,
-                                    width: 1.0,
-                                  ),
                                 ),
                                 child: Text(
                                   isPlayingNow ? 'PLAYING' : 'IN QUEUE',

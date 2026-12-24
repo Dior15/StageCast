@@ -77,7 +77,6 @@ class _HostPinDialogState extends State<HostPinDialog> {
           : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
       ),
       child: SizedBox(
         width: 340,
@@ -108,14 +107,10 @@ class _HostPinDialogState extends State<HostPinDialog> {
                       margin: const EdgeInsets.symmetric(horizontal: 6),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: theme.stageBackground,
+                        color: filled
+                            ? theme.focusSurface
+                            : theme.stageBackground,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: filled
-                              ? theme.focusAccent
-                              : theme.hudBorderStrong,
-                          width: 1.5,
-                        ),
                       ),
                       child: Text(
                         filled ? '●' : '',

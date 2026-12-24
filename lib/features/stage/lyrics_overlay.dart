@@ -87,6 +87,12 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
   List<LyricWord> _cachedWords = const <LyricWord>[];
   String _cachedDisplayText = '';
 
+  String? _cachedProbeText;
+  TextStyle? _cachedProbeStyle;
+  TextDirection? _cachedProbeDirection;
+  TextScaler? _cachedProbeScaler;
+  double _cachedSingleLineWidth = 0.0;
+
   int get _currentReportedPositionMs =>
       widget.playbackListenable?.value.positionMs ?? widget.positionMs;
 
@@ -319,9 +325,124 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     _syncTimer?.cancel();
     _syncTimer = null;
     _clock.stop();
+    _cachedProbeText = null;
+    _cachedProbeStyle = null;
+    _cachedProbeDirection = null;
+    _cachedProbeScaler = null;
     _sweepLayoutCache.dispose();
     _positionNotifier.dispose();
     super.dispose();
+  }
+
+  double _measureSingleLineWidth({
+    required String text,
+    required TextStyle baseStyle,
+    required TextDirection textDirection,
+    required TextScaler textScaler,
+  }) {
+    if (_cachedProbeText == text &&
+        _cachedProbeStyle == baseStyle &&
+        _cachedProbeDirection == textDirection &&
+        _cachedProbeScaler == textScaler) {
+      return _cachedSingleLineWidth;
+    }
+
+    final TextPainter probe = TextPainter(
+      text: TextSpan(text: text, style: baseStyle),
+      textAlign: TextAlign.center,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout(minWidth: 0, maxWidth: double.infinity);
+
+    final double width = probe.width;
+    probe.dispose();
+
+    _cachedProbeText = text;
+    _cachedProbeStyle = baseStyle;
+    _cachedProbeDirection = textDirection;
+    _cachedProbeScaler = textScaler;
+    _cachedSingleLineWidth = width;
+    return width;
+  }
+
+  _DockedLyricFit _resolveDockedFit({
+    required double availableWidth,
+    required String displayText,
+    required TextStyle baseActiveStyle,
+    required double activeFontSize,
+    required double nextFontSize,
+    required bool hasNextLine,
+    required TextDirection textDirection,
+    required TextScaler textScaler,
+  }) {
+    const double defaultActiveLineHeight = 1.15;
+    const double defaultNextLineHeight = 1.2;
+    const double defaultLineGap = 8.0;
+
+    if (availableWidth <= 0 || displayText.isEmpty) {
+      return _DockedLyricFit(
+        activeFontSize: activeFontSize,
+        activeLineHeight: defaultActiveLineHeight,
+        activeMaxLines: 1,
+        nextFontSize: nextFontSize,
+        nextLineHeight: defaultNextLineHeight,
+        lineGap: defaultLineGap,
+      );
+    }
+
+    final double naturalWidth = _measureSingleLineWidth(
+      text: displayText,
+      baseStyle: baseActiveStyle,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    );
+
+    // Tier 1: fits on a single line at full size.
+    if (naturalWidth <= availableWidth - 1.0) {
+      return _DockedLyricFit(
+        activeFontSize: activeFontSize,
+        activeLineHeight: defaultActiveLineHeight,
+        activeMaxLines: 1,
+        nextFontSize: nextFontSize,
+        nextLineHeight: defaultNextLineHeight,
+        lineGap: defaultLineGap,
+      );
+    }
+
+    // Tier 2: moderately wide — scale down proportionally on a single line.
+    final double safeRatio = ((availableWidth - 2.0) / naturalWidth) * 0.985;
+    if (safeRatio >= 0.72) {
+      return _DockedLyricFit(
+        activeFontSize: activeFontSize * safeRatio,
+        activeLineHeight: defaultActiveLineHeight,
+        activeMaxLines: 1,
+        nextFontSize: nextFontSize,
+        nextLineHeight: defaultNextLineHeight,
+        lineGap: defaultLineGap,
+      );
+    }
+
+    // Tier 3: very long — compact 2-line fallback inside the fixed docked box.
+    if (hasNextLine) {
+      return _DockedLyricFit(
+        activeFontSize: activeFontSize * 0.66,
+        activeLineHeight: 1.06,
+        activeMaxLines: 2,
+        nextFontSize: nextFontSize * 0.82,
+        nextLineHeight: 1.12,
+        lineGap: 4.0,
+      );
+    }
+
+    return _DockedLyricFit(
+      activeFontSize: activeFontSize * 0.76,
+      activeLineHeight: 1.10,
+      activeMaxLines: 2,
+      nextFontSize: nextFontSize,
+      nextLineHeight: defaultNextLineHeight,
+      lineGap: defaultLineGap,
+    );
   }
 
   Widget _buildActiveLineWidget({
@@ -332,13 +453,15 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
     required LyricLine activeLine,
     required int effectiveMs,
     required double fontSize,
+    int maxLines = 2,
+    double lineHeight = 1.15,
   }) {
     final TextStyle activeStyle = DefaultTextStyle.of(context).style.merge(
           TextStyle(
             color: theme.lyricsActiveColor,
             fontSize: fontSize,
             fontWeight: FontWeight.w800,
-            height: 1.15,
+            height: lineHeight,
             letterSpacing: 0.2,
           ),
         );
@@ -350,7 +473,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
       return Text(
         activeLine.text,
         textAlign: TextAlign.center,
-        maxLines: 2,
+        maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
         style: activeStyle,
       );
@@ -372,7 +495,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           ],
         ),
         textAlign: TextAlign.center,
-        maxLines: 2,
+        maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
         style: activeStyle,
       );
@@ -391,7 +514,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
             child: Text(
               displayText,
               textAlign: TextAlign.center,
-              maxLines: 2,
+              maxLines: maxLines,
               overflow: TextOverflow.ellipsis,
               style: activeStyle.copyWith(color: const Color(0x00000000)),
             ),
@@ -408,6 +531,7 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
                   unsungColor: theme.lyricsUnsungColor,
                   textDirection: Directionality.of(context),
                   textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: maxLines,
                   avSyncOffsetMs: widget.avSyncOffsetMs,
                   lyricsTimingOffsetMs: widget.lyricsTimingOffsetMs,
                   positionNotifier: _positionNotifier,
@@ -531,75 +655,159 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
           ? _computeCountdownDots(lyrics, activeLine, effectivePositionMs)
           : 0;
 
-      final Widget primaryWidget;
-      if (activeLine != null) {
-        primaryWidget = _buildActiveLineWidget(
-          context: context,
-          theme: theme,
-          lyrics: lyrics,
-          activeIndex: activeIdx,
-          activeLine: activeLine,
-          effectiveMs: effectivePositionMs,
-          fontSize: activeFontSize,
-        );
-      } else if (countdownDots > 0) {
-        primaryWidget = _buildCountdownDots(
-          theme,
-          countdownDots,
-          scale,
+      final String? nextLineText =
+          (nextLine != null && nextLine.text.trim().isNotEmpty)
+              ? nextLine.text.trim()
+              : null;
+
+      if (docked && activeLine != null) {
+        final TextDirection textDirection = Directionality.of(context);
+        final TextScaler textScaler = MediaQuery.textScalerOf(context);
+        final TextStyle baseActiveStyle =
+            DefaultTextStyle.of(context).style.merge(
+                  TextStyle(
+                    color: theme.lyricsActiveColor,
+                    fontSize: activeFontSize,
+                    fontWeight: FontWeight.w800,
+                    height: 1.15,
+                    letterSpacing: 0.2,
+                  ),
+                );
+        final ({List<LyricWord> words, String displayText}) cached =
+            _resolvedWordsAndText(lyrics, activeIdx, activeLine);
+        final String measureText =
+            (widget.highlightMode == LyricsHighlightMode.line ||
+                    cached.words.isEmpty)
+                ? activeLine.text
+                : cached.displayText;
+
+        content = LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final _DockedLyricFit fit = _resolveDockedFit(
+              availableWidth: constraints.maxWidth,
+              displayText: measureText,
+              baseActiveStyle: baseActiveStyle,
+              activeFontSize: activeFontSize,
+              nextFontSize: nextFontSize,
+              hasNextLine: nextLineText != null,
+              textDirection: textDirection,
+              textScaler: textScaler,
+            );
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                _buildActiveLineWidget(
+                  context: context,
+                  theme: theme,
+                  lyrics: lyrics,
+                  activeIndex: activeIdx,
+                  activeLine: activeLine,
+                  effectiveMs: effectivePositionMs,
+                  fontSize: fit.activeFontSize,
+                  maxLines: fit.activeMaxLines,
+                  lineHeight: fit.activeLineHeight,
+                ),
+                if (nextLineText != null) ...<Widget>[
+                  SizedBox(height: fit.lineGap),
+                  Text(
+                    nextLineText,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.lyricsNextColor,
+                      fontSize: fit.nextFontSize,
+                      fontWeight: FontWeight.w600,
+                      height: fit.nextLineHeight,
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
         );
       } else {
-        primaryWidget = Text(
-          '♪  ♪  ♪',
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          style: TextStyle(
-            color: theme.lyricsActiveColor,
+        final Widget primaryWidget;
+        if (activeLine != null) {
+          primaryWidget = _buildActiveLineWidget(
+            context: context,
+            theme: theme,
+            lyrics: lyrics,
+            activeIndex: activeIdx,
+            activeLine: activeLine,
+            effectiveMs: effectivePositionMs,
             fontSize: activeFontSize,
-            fontWeight: FontWeight.w800,
-            height: 1.15,
-            letterSpacing: 0.2,
-          ),
+          );
+        } else if (countdownDots > 0) {
+          primaryWidget = _buildCountdownDots(
+            theme,
+            countdownDots,
+            scale,
+          );
+        } else {
+          primaryWidget = Text(
+            '♪  ♪  ♪',
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            style: TextStyle(
+              color: theme.lyricsActiveColor,
+              fontSize: activeFontSize,
+              fontWeight: FontWeight.w800,
+              height: 1.15,
+              letterSpacing: 0.2,
+            ),
+          );
+        }
+
+        content = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            primaryWidget,
+            if (nextLineText != null) ...<Widget>[
+              const SizedBox(height: lineGap),
+              Text(
+                nextLineText,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.lyricsNextColor,
+                  fontSize: nextFontSize,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ],
         );
       }
-
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          primaryWidget,
-          if (nextLine != null && nextLine.text.trim().isNotEmpty) ...<Widget>[
-            const SizedBox(height: lineGap),
-            Text(
-              nextLine.text.trim(),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: theme.lyricsNextColor,
-                fontSize: nextFontSize,
-                fontWeight: FontWeight.w600,
-                height: 1.2,
-              ),
-            ),
-          ],
-        ],
-      );
     }
 
     final Color resolvedBgColor = widget.backgroundColor ?? theme.lyricsOverlayBg;
 
     if (docked) {
-      final double dockedMinHeight = (110.0 * scale).clamp(84.0, 150.0);
+      const double dockedVerticalPadding = 14.0;
+      final TextScaler textScaler = MediaQuery.textScalerOf(context);
+      final double scaledActiveFont = textScaler.scale(activeFontSize);
+      final double scaledNextFont = textScaler.scale(nextFontSize);
+      final double normalInnerHeight =
+          (scaledActiveFont * 1.15) + lineGap + (scaledNextFont * 1.2);
+      final double compactInnerHeight =
+          (textScaler.scale(activeFontSize * 0.66) * 1.06 * 2) +
+              4.0 +
+              (textScaler.scale(nextFontSize * 0.82) * 1.12);
+      final double dockedHeight =
+          (math.max(normalInnerHeight, compactInnerHeight) +
+                  dockedVerticalPadding * 2 +
+                  4.0)
+              .ceilToDouble();
+
       return IgnorePointer(
         child: ExcludeFocus(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: theme.stageBackground,
-              border: Border(
-                top: BorderSide(color: theme.hudBorderStrong, width: 1.2),
-              ),
-            ),
+          child: ColoredBox(
+            color: theme.stageBackground,
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 overscan.left,
@@ -608,19 +816,16 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
                 overscan.bottom,
               ),
               child: Container(
-                constraints: BoxConstraints(minHeight: dockedMinHeight),
+                height: dockedHeight,
+                clipBehavior: Clip.hardEdge,
                 alignment: Alignment.center,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: dockedVerticalPadding,
+                ),
                 decoration: BoxDecoration(
                   color: resolvedBgColor,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: resolvedBgColor.a > 0.01
-                        ? theme.hudBorder
-                        : const Color(0x00000000),
-                    width: 1.2,
-                  ),
                 ),
                 child: content,
               ),
@@ -647,12 +852,6 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
             decoration: BoxDecoration(
               color: resolvedBgColor,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: resolvedBgColor.a > 0.01
-                    ? theme.hudBorder
-                    : const Color(0x00000000),
-                width: 1.2,
-              ),
             ),
             child: content,
           ),
@@ -660,6 +859,25 @@ class _LyricsOverlayState extends State<LyricsOverlay> {
       ),
     );
   }
+}
+
+@immutable
+class _DockedLyricFit {
+  const _DockedLyricFit({
+    required this.activeFontSize,
+    required this.activeLineHeight,
+    required this.activeMaxLines,
+    required this.nextFontSize,
+    required this.nextLineHeight,
+    required this.lineGap,
+  });
+
+  final double activeFontSize;
+  final double activeLineHeight;
+  final int activeMaxLines;
+  final double nextFontSize;
+  final double nextLineHeight;
+  final double lineGap;
 }
 
 class _WordLayoutBounds {
@@ -699,6 +917,7 @@ class _KaraokeSweepLayoutCache {
   TextDirection? _textDirection;
   TextScaler? _textScaler;
   double? _width;
+  int? _maxLines;
 
   void ensureLayout({
     required Size size,
@@ -709,6 +928,7 @@ class _KaraokeSweepLayoutCache {
     required Color unsungColor,
     required TextDirection textDirection,
     required TextScaler textScaler,
+    int maxLines = 2,
   }) {
     if (unsungPainter != null &&
         activePainter != null &&
@@ -719,7 +939,8 @@ class _KaraokeSweepLayoutCache {
         _activeColor == activeColor &&
         _unsungColor == unsungColor &&
         _textDirection == textDirection &&
-        _textScaler == textScaler) {
+        _textScaler == textScaler &&
+        _maxLines == maxLines) {
       return;
     }
 
@@ -733,6 +954,7 @@ class _KaraokeSweepLayoutCache {
     _unsungColor = unsungColor;
     _textDirection = textDirection;
     _textScaler = textScaler;
+    _maxLines = maxLines;
 
     final TextPainter unsung = TextPainter(
       text: TextSpan(
@@ -742,7 +964,7 @@ class _KaraokeSweepLayoutCache {
       textAlign: TextAlign.center,
       textDirection: textDirection,
       textScaler: textScaler,
-      maxLines: 2,
+      maxLines: maxLines,
       ellipsis: '\u2026',
     )..layout(minWidth: size.width, maxWidth: size.width);
 
@@ -754,7 +976,7 @@ class _KaraokeSweepLayoutCache {
       textAlign: TextAlign.center,
       textDirection: textDirection,
       textScaler: textScaler,
-      maxLines: 2,
+      maxLines: maxLines,
       ellipsis: '\u2026',
     )..layout(minWidth: size.width, maxWidth: size.width);
 
@@ -814,6 +1036,7 @@ class _KaraokeSweepLayoutCache {
     _textDirection = null;
     _textScaler = null;
     _width = null;
+    _maxLines = null;
   }
 }
 
@@ -827,6 +1050,7 @@ class _KaraokeSweepPainter extends CustomPainter {
     required this.unsungColor,
     required this.textDirection,
     required this.textScaler,
+    this.maxLines = 2,
     required this.avSyncOffsetMs,
     this.lyricsTimingOffsetMs = 0,
     required this.positionNotifier,
@@ -840,6 +1064,7 @@ class _KaraokeSweepPainter extends CustomPainter {
   final Color unsungColor;
   final TextDirection textDirection;
   final TextScaler textScaler;
+  final int maxLines;
   final int avSyncOffsetMs;
   final int lyricsTimingOffsetMs;
   final ValueNotifier<int> positionNotifier;
@@ -934,6 +1159,7 @@ class _KaraokeSweepPainter extends CustomPainter {
       unsungColor: unsungColor,
       textDirection: textDirection,
       textScaler: textScaler,
+      maxLines: maxLines,
     );
 
     final TextPainter unsung = layoutCache.unsungPainter!;
@@ -1002,6 +1228,7 @@ class _KaraokeSweepPainter extends CustomPainter {
         oldDelegate.unsungColor != unsungColor ||
         oldDelegate.textDirection != textDirection ||
         oldDelegate.textScaler != textScaler ||
+        oldDelegate.maxLines != maxLines ||
         oldDelegate.avSyncOffsetMs != avSyncOffsetMs ||
         oldDelegate.lyricsTimingOffsetMs != lyricsTimingOffsetMs ||
         oldDelegate.positionNotifier != positionNotifier;

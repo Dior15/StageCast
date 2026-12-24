@@ -8,9 +8,9 @@ import 'tv_motion.dart';
 enum TvButtonVariant { primary, secondary, subtle, danger }
 
 /// D-pad focusable button styled for 10-foot TV viewing.
-/// Uses a crisp 3dp cyan focus ring, 1.04x focus scale, and border-width
-/// padding compensation so text never shifts on focus. Zero Opacity or
-/// BackdropFilter widgets.
+/// Uses a crisp 3dp focus ring only when focused and a 1.04x focus scale,
+/// keeping a constant border width so text never shifts on focus. Zero Opacity
+/// or BackdropFilter widgets.
 class TvFocusButton extends StatefulWidget {
   const TvFocusButton({
     super.key,
@@ -53,8 +53,6 @@ class TvFocusButton extends StatefulWidget {
 
 class _TvFocusButtonState extends State<TvFocusButton> {
   static const double _focusedBorderWidth = 3.0;
-  static const double _unfocusedBorderWidth = 1.5;
-  static const double _borderDelta = _focusedBorderWidth - _unfocusedBorderWidth;
 
   bool _isFocused = false;
 
@@ -62,20 +60,13 @@ class _TvFocusButtonState extends State<TvFocusButton> {
     widget.onPressed?.call();
   }
 
-  EdgeInsetsGeometry _resolvePadding(bool focused) {
+  EdgeInsetsGeometry _resolvePadding() {
     final EdgeInsetsGeometry base = widget.padding ??
         EdgeInsets.symmetric(
           horizontal: widget.compact ? 14 : 18,
           vertical: widget.compact ? 9 : 12,
         );
-    final EdgeInsets resolved = base.resolve(Directionality.of(context));
-    final double extra = focused ? 0.0 : _borderDelta;
-    return EdgeInsets.fromLTRB(
-      resolved.left + extra,
-      resolved.top + extra,
-      resolved.right + extra,
-      resolved.bottom + extra,
-    );
+    return base.resolve(Directionality.of(context));
   }
 
   void _ensureVisible() {
@@ -101,23 +92,20 @@ class _TvFocusButtonState extends State<TvFocusButton> {
     final Color? accent = widget.accentColor;
 
     final Color backgroundColor;
-    final Color borderColor;
+    final Color borderColor =
+        _isFocused ? theme.focusAccent : theme.focusAccent.withAlpha(0);
     final Color foregroundColor;
 
     switch (widget.variant) {
       case TvButtonVariant.primary:
         if (_isFocused && enabled) {
           backgroundColor = theme.focusAccent;
-          borderColor = theme.focusAccent;
           foregroundColor = theme.onFocusAccent;
         } else if (widget.selected && enabled) {
           backgroundColor = theme.focusSurface;
-          borderColor = theme.focusAccent;
           foregroundColor = theme.focusAccent;
         } else {
-          backgroundColor =
-              enabled ? theme.focusSurface : theme.stageSurface;
-          borderColor = enabled ? theme.selectedBorder : theme.hudBorder;
+          backgroundColor = enabled ? theme.focusSurface : theme.stageSurface;
           foregroundColor = enabled ? theme.focusAccent : theme.textMuted;
         }
       case TvButtonVariant.subtle:
@@ -126,11 +114,6 @@ class _TvFocusButtonState extends State<TvFocusButton> {
             : widget.selected
                 ? theme.selectedSurface
                 : theme.subtleButtonSurface;
-        borderColor = _isFocused
-            ? theme.focusAccent
-            : widget.selected
-                ? (accent ?? theme.selectedBorder)
-                : theme.hudBorder;
         foregroundColor = enabled
             ? (_isFocused
                 ? theme.focusAccent
@@ -142,7 +125,6 @@ class _TvFocusButtonState extends State<TvFocusButton> {
         backgroundColor = _isFocused
             ? theme.dangerFocusedSurface
             : theme.dangerSurface;
-        borderColor = _isFocused ? theme.focusAccent : theme.dangerBorder;
         foregroundColor = enabled ? theme.statusRed : theme.textMuted;
       case TvButtonVariant.secondary:
         backgroundColor = _isFocused
@@ -155,11 +137,6 @@ class _TvFocusButtonState extends State<TvFocusButton> {
                       )
                     : theme.selectedSurface)
                 : theme.stageSurfaceElevated;
-        borderColor = _isFocused
-            ? theme.focusAccent
-            : widget.selected
-                ? (accent ?? theme.selectedBorder)
-                : theme.hudBorder;
         foregroundColor = enabled
             ? (_isFocused
                 ? theme.focusAccent
@@ -302,15 +279,13 @@ class _TvFocusButtonState extends State<TvFocusButton> {
             constraints: widget.minHeight != null
                 ? BoxConstraints(minHeight: widget.minHeight!)
                 : null,
-            padding: _resolvePadding(_isFocused),
+            padding: _resolvePadding(),
             decoration: BoxDecoration(
               color: backgroundColor,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: borderColor,
-                width: _isFocused
-                    ? _focusedBorderWidth
-                    : _unfocusedBorderWidth,
+                width: _focusedBorderWidth,
               ),
             ),
             child: rowContent,

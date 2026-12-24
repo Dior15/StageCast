@@ -385,7 +385,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
                 : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
             ),
             child: SizedBox(
               width: 390,
@@ -508,10 +507,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
                   decoration: BoxDecoration(
                     color: theme.focusSurface,
                     borderRadius: BorderRadius.circular(11),
-                    border: Border.all(
-                      color: theme.focusAccent,
-                      width: 1.4,
-                    ),
                   ),
                   child: Icon(
                     Icons.settings_rounded,
@@ -576,17 +571,12 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
                 // Right scrollable pane
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.all(1.5),
                     decoration: BoxDecoration(
                       color: theme.hudSurfaceElevated,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: theme.hudBorderStrong,
-                        width: 1.2,
-                      ),
                     ),
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14.5),
+                      borderRadius: BorderRadius.circular(16),
                       child: Focus(
                         focusNode: _rightPaneFocusNode,
                         skipTraversal: true,
@@ -711,7 +701,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
       decoration: BoxDecoration(
         color: theme.hudSurfaceElevated,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: theme.hudBorderStrong, width: 1.2),
       ),
       child: Focus(
         skipTraversal: true,
@@ -951,12 +940,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
                 decoration: BoxDecoration(
                   color: previewBg,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: previewBg.a > 0.01
-                        ? theme.hudBorder
-                        : theme.hudBorderStrong,
-                    width: 1.0,
-                  ),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1252,7 +1235,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
 
         // Preferred caption language
         _SettingCard(
-          borderColor: captionsEnabled ? theme.hudBorder : theme.hudBorder,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -1846,11 +1828,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
 
         // Live server status card
         _SettingCard(
-          borderColor: serverOn && serverInfo.errorMessage != null
-              ? theme.statusRed
-              : serverOn && serverInfo.isRunning
-                  ? theme.statusGreen
-                  : theme.hudBorder,
           child: Row(
             children: <Widget>[
               Icon(
@@ -1978,7 +1955,6 @@ class SettingsModalState extends ConsumerState<SettingsModal> {
 
         // Persisted Host PIN Lock card
         _SettingCard(
-          borderColor: locked ? theme.statusAmber : theme.hudBorder,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -2309,11 +2285,9 @@ class _SectionLabel extends StatelessWidget {
 class _SettingCard extends StatelessWidget {
   const _SettingCard({
     required this.child,
-    this.borderColor,
   });
 
   final Widget child;
-  final Color? borderColor;
 
   @override
   Widget build(BuildContext context) {
@@ -2323,10 +2297,6 @@ class _SettingCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: borderColor ?? theme.hudBorder,
-          width: 1.2,
-        ),
       ),
       child: child,
     );
@@ -2701,12 +2671,15 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final StageTheme theme = StageTheme.of(context);
+    final bool isMuted =
+        color == theme.textMuted || color == theme.hudBorderStrong;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: theme.stageSurfaceElevated,
+        color: isMuted
+            ? theme.stageSurfaceElevated
+            : Color.alphaBlend(color.withAlpha(28), theme.stageSurfaceElevated),
         borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: color, width: 1.1),
       ),
       child: Text(
         label,

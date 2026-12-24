@@ -44,10 +44,6 @@ class TvKeycapHintBar extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: theme.stageSurfaceElevated,
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: theme.hudBorderStrong,
-                      width: 1.0,
-                    ),
                   ),
                   child: Text(
                     item.keyLabel,

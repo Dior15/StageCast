@@ -46,7 +46,6 @@ class TransitionBanner extends StatelessWidget {
               decoration: BoxDecoration(
                 color: theme.stageSurfaceElevated,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: theme.focusAccent, width: 2.0),
               ),
               child: IntrinsicHeight(
                 child: Row(
@@ -89,10 +88,6 @@ class TransitionBanner extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: theme.focusSurface,
                                 borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: theme.focusAccent,
-                                  width: 1.5,
-                                ),
                               ),
                               child: Text(
                                 '${transition.remainingSeconds}s',

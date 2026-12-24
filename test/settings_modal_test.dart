@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:stagecast/core/stage_theme.dart';
 import 'package:stagecast/core/tv_focus_card.dart';
 import 'package:stagecast/core/tv_ui_scale_box.dart';
@@ -426,7 +427,7 @@ void main() {
   });
 
   testWidgets(
-      'toggling Phone Remote Web Server OFF/ON calls stop/start and switches Idle to Solo TV Mode',
+      'toggling Phone Remote Web Server OFF/ON calls stop/start and hides/restores Idle Phone Remote hero',
       (WidgetTester tester) async {
     final ProviderContainer container = await pumpStage(tester);
 
@@ -453,11 +454,20 @@ void main() {
     await tester.pump();
     expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
 
-    // Verify Idle shows Solo TV Mode
+    // Verify Idle completely hides the Phone Remote / Solo TV hero card
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
-    expect(find.text('Phone Remote Off'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('idle_phone_remote_hero')),
+      findsNothing,
+    );
+    expect(find.text('Phone Remote Off'), findsNothing);
+    expect(find.text('SOLO TV MODE'), findsNothing);
+    expect(find.text('Solo TV Mode'), findsNothing);
+    expect(find.text('GUEST PHONE REMOTE'), findsNothing);
     expect(find.text('Scan with your phone to queue a song'), findsNothing);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('KARAOKE SUGGESTIONS'), findsOneWidget);
 
     // Toggle back ON
     await tester.tap(find.byIcon(Icons.settings_rounded));
@@ -475,6 +485,15 @@ void main() {
       findsOneWidget,
     );
     expect(container.read(appSettingsProvider).showCornerQrBadge, isTrue);
+
+    // Return to Idle and verify the Phone Remote hero is restored
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('idle_phone_remote_hero')),
+      findsOneWidget,
+    );
+    expect(find.text('Scan with your phone to queue a song'), findsOneWidget);
   });
 
   testWidgets(

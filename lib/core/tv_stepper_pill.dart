@@ -58,8 +58,6 @@ class TvStepperPill extends StatefulWidget {
 
 class _TvStepperPillState extends State<TvStepperPill> {
   static const double _focusedBorderWidth = 3.0;
-  static const double _unfocusedBorderWidth = 1.5;
-  static const double _borderDelta = _focusedBorderWidth - _unfocusedBorderWidth;
 
   bool _isFocused = false;
   bool _isAdjusting = false;
@@ -167,16 +165,12 @@ class _TvStepperPillState extends State<TvStepperPill> {
             : widget.isModified
                 ? theme.selectedSurface
                 : theme.stageSurfaceElevated;
-    final Color borderColor = _isFocused
-        ? theme.focusAccent
-        : widget.isModified
-            ? theme.selectedBorder
-            : theme.hudBorder;
+    final Color borderColor =
+        _isFocused ? theme.focusAccent : theme.focusAccent.withAlpha(0);
     final Color valueColor = activeHighlight || widget.isModified
         ? theme.focusAccent
         : theme.textPrimary;
     final Color labelColor = _isFocused ? theme.textPrimary : theme.textMuted;
-    final double extra = _isFocused ? 0.0 : _borderDelta;
 
     final Widget innerRow = Row(
       mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
@@ -331,18 +325,13 @@ class _TvStepperPillState extends State<TvStepperPill> {
             const Duration(milliseconds: 110),
           ),
           curve: Curves.easeOut,
-          padding: EdgeInsets.fromLTRB(
-            6 + extra,
-            7 + extra,
-            6 + extra,
-            7 + extra,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
           decoration: BoxDecoration(
             color: backgroundColor,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: borderColor,
-              width: _isFocused ? _focusedBorderWidth : _unfocusedBorderWidth,
+              width: _focusedBorderWidth,
             ),
           ),
           child: widget.expand

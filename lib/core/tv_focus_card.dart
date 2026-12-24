@@ -4,9 +4,10 @@ import 'package:flutter/services.dart';
 import 'stage_theme.dart';
 import 'tv_motion.dart';
 
-/// Generic 10-foot D-pad focusable card with a 3dp `#00E5FF` focus ring,
-/// 1.04x focus scale transform, and border-width padding compensation so inner
-/// layout never shifts on focus. Uses solid/alpha-blended containers only.
+/// Generic 10-foot D-pad focusable card with a 3dp focus ring rendered in
+/// `foregroundDecoration` only when focused and a 1.04x focus scale transform,
+/// so unfocused cards are clean edge-to-edge rounded rectangles. Uses
+/// solid/alpha-blended containers only.
 class TvFocusCard extends StatefulWidget {
   const TvFocusCard({
     super.key,
@@ -41,25 +42,11 @@ class TvFocusCard extends StatefulWidget {
 
 class _TvFocusCardState extends State<TvFocusCard> {
   static const double _focusedBorderWidth = 3.0;
-  static const double _unfocusedBorderWidth = 1.5;
-  static const double _borderDelta = _focusedBorderWidth - _unfocusedBorderWidth;
 
   bool _isFocused = false;
 
   void _trigger() {
     widget.onPressed?.call();
-  }
-
-  EdgeInsetsGeometry _resolvePadding(bool focused) {
-    final EdgeInsets resolved =
-        widget.padding.resolve(Directionality.of(context));
-    final double extra = focused ? 0.0 : _borderDelta;
-    return EdgeInsets.fromLTRB(
-      resolved.left + extra,
-      resolved.top + extra,
-      resolved.right + extra,
-      resolved.bottom + extra,
-    );
   }
 
   void _ensureVisible() {
@@ -87,11 +74,8 @@ class _TvFocusCardState extends State<TvFocusCard> {
         : widget.selected
             ? theme.selectedSurface
             : (widget.backgroundColor ?? theme.stageSurfaceElevated);
-    final Color borderColor = _isFocused
-        ? theme.focusAccent
-        : widget.selected
-            ? (widget.accentColor ?? theme.selectedBorder)
-            : theme.hudBorder;
+    final Color borderColor =
+        _isFocused ? theme.focusAccent : theme.focusAccent.withAlpha(0);
 
     return FocusableActionDetector(
       focusNode: widget.focusNode,
@@ -143,23 +127,18 @@ class _TvFocusCardState extends State<TvFocusCard> {
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(widget.borderRadius),
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.borderRadius),
               border: Border.all(
                 color: borderColor,
-                width: _isFocused
-                    ? _focusedBorderWidth
-                    : _unfocusedBorderWidth,
+                width: _focusedBorderWidth,
               ),
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(
-                (widget.borderRadius -
-                        (_isFocused
-                            ? _focusedBorderWidth
-                            : _unfocusedBorderWidth))
-                    .clamp(0.0, 999.0),
-              ),
+              borderRadius: BorderRadius.circular(widget.borderRadius),
               child: Padding(
-                padding: _resolvePadding(_isFocused),
+                padding: widget.padding,
                 child: widget.child,
               ),
             ),

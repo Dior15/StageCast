@@ -339,7 +339,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                 : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
-              side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
             ),
             child: SizedBox(
               width: 360,
@@ -482,7 +481,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
         decoration: BoxDecoration(
           color: theme.hudSurfaceElevated,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: theme.hudBorderStrong, width: 1.2),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -498,8 +496,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                     decoration: BoxDecoration(
                       color: theme.focusSurface,
                       borderRadius: BorderRadius.circular(9),
-                      border:
-                          Border.all(color: theme.selectedBorder, width: 1.0),
                     ),
                     child: Icon(
                       Icons.tune_rounded,
@@ -582,7 +578,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                   decoration: BoxDecoration(
                     color: theme.stageBackground,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: theme.hudBorder, width: 1.0),
                   ),
                   child: Row(
                     children: <Widget>[
@@ -773,7 +768,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                 decoration: BoxDecoration(
                   color: theme.stageBackground,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: theme.hudBorder, width: 1.2),
                 ),
                 child: Center(
                   child: Column(
@@ -849,7 +843,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             decoration: BoxDecoration(
               color: theme.stageBackground,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: theme.hudBorder, width: 1.2),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -925,7 +918,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             decoration: BoxDecoration(
               color: theme.stageBackground,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: theme.hudBorder, width: 1.2),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1065,10 +1057,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
             decoration: BoxDecoration(
               color: theme.stageBackground,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: vocalCutOn ? theme.statusAmber : theme.hudBorder,
-                width: 1.2,
-              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1092,13 +1080,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: theme.stageSurfaceElevated,
+                        color: vocalCutOn
+                            ? Color.alphaBlend(
+                                theme.statusAmber.withAlpha(32),
+                                theme.stageSurfaceElevated,
+                              )
+                            : theme.stageSurfaceElevated,
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color:
-                              vocalCutOn ? theme.statusAmber : theme.hudBorder,
-                          width: 1.0,
-                        ),
                       ),
                       child: Text(
                         !vocalCutOn
@@ -1375,9 +1363,7 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
-                              SizedBox(height: widget.isMinimized ? 7 : 10),
-                              Divider(color: theme.hudBorder, height: 1),
-                              SizedBox(height: widget.isMinimized ? 7 : 10),
+                              SizedBox(height: widget.isMinimized ? 10 : 14),
                               Text(
                                 'STREAM TELEMETRY',
                                 style: TextStyle(
@@ -1455,7 +1441,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
       decoration: BoxDecoration(
         color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1532,10 +1517,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
       decoration: BoxDecoration(
         color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: locked ? theme.statusAmber : theme.hudBorder,
-          width: 1.2,
-        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1562,9 +1543,13 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: theme.stageSurfaceElevated,
+                  color: locked || state.hasHostPin
+                      ? Color.alphaBlend(
+                          badgeColor.withAlpha(28),
+                          theme.stageSurfaceElevated,
+                        )
+                      : theme.stageSurfaceElevated,
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: badgeColor, width: 1.0),
                 ),
                 child: Text(
                   badgeText,
@@ -1645,7 +1630,6 @@ class _StageDrawerState extends ConsumerState<StageDrawer> {
       decoration: BoxDecoration(
         color: theme.stageBackground,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: theme.hudBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1839,9 +1823,11 @@ class _QueueItemTile extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           decoration: BoxDecoration(
-            color: theme.stageSurfaceElevated,
+            color: Color.alphaBlend(
+              badgeColor.withAlpha(28),
+              theme.stageSurfaceElevated,
+            ),
             borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: badgeColor, width: 1.0),
           ),
           child: Text(
             badgeText,
@@ -1869,9 +1855,8 @@ class _QueueItemTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: theme.stageBackground,
+        color: theme.selectedSurface,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.selectedBorder, width: 1.2),
       ),
       child: content,
     );

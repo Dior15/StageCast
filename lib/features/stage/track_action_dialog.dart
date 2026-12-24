@@ -35,7 +35,6 @@ Future<TrackPickAction?> showTrackActionDialog(
               : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: theme.hudBorderStrong, width: 1.5),
           ),
           child: SizedBox(
             width: 420,
